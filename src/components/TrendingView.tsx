@@ -88,7 +88,7 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="w-full max-w-[1848px] mx-auto space-y-5">
       {/* Filter Bar */}
       <div className="bg-[var(--bg-surface)] p-3.5 rounded-[14px] border border-[var(--border-hairline)] space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -149,8 +149,8 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
 
       {/* Results */}
       {loading ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4">
-          {Array.from({ length: 10 }).map((_, idx) => (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+          {Array.from({ length: 8 }).map((_, idx) => (
             <div
               key={idx}
               className="h-[212px] rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 space-y-3 animate-pulse"
@@ -183,7 +183,7 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
           {repos.map((repo) => {
             const key = repo.full_name.toLowerCase();
             const saved = isRepoInGallery(repo.full_name);

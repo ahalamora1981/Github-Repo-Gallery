@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Bookmark, FolderGit2, KeyRound, Plus } from 'lucide-react';
+import { Bookmark, FolderGit2, KeyRound, Plus, Sparkles } from 'lucide-react';
 import { AddRepoModal } from './components/AddRepoModal';
+import { AutoClassifyModal } from './components/AutoClassifyModal';
 import { CategoryModal } from './components/CategoryModal';
 import { CommandSearch } from './components/CommandSearch';
 import { HeaderBar } from './components/HeaderBar';
@@ -53,6 +54,7 @@ const GalleryAppShell: React.FC = () => {
   const [splitRepoKey, setSplitRepoKey] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [addRepoOpen, setAddRepoOpen] = useState(false);
+  const [autoClassifyOpen, setAutoClassifyOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
@@ -218,6 +220,7 @@ const GalleryAppShell: React.FC = () => {
           setEditingCategory(cat);
           setCategoryModalOpen(true);
         }}
+        onOpenAutoClassify={() => setAutoClassifyOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -229,6 +232,7 @@ const GalleryAppShell: React.FC = () => {
           subtitle={pageSubtitle}
           activeView={activeView}
           viewMode={viewMode}
+          alignCentered
           onChangeViewMode={(mode) => {
             setViewMode(mode);
             if (mode === 'list') {
@@ -248,38 +252,40 @@ const GalleryAppShell: React.FC = () => {
         />
 
         {isSplitListActive && activeSplitRepo ? (
-          /* Master-Detail Split Layout for Wide-Screen List View */
-          <div className="flex-1 flex min-h-0 overflow-hidden">
-            <div className="w-[410px] 2xl:w-[460px] shrink-0 h-full overflow-y-auto px-4 py-4 space-y-2 border-r border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
-              {displayedRepos.map((repo) => {
-                const isSelected =
-                  repo.full_name.toLowerCase() === activeSplitRepo.full_name.toLowerCase();
-                return (
-                  <RepoCard
-                    key={repo.full_name}
-                    repo={repo}
-                    viewMode="list"
-                    compactSplit
-                    isActive={isSelected}
-                    categories={categories}
-                    assignedCategoryIds={repoCategories[repo.full_name.toLowerCase()] ?? []}
-                    onSelect={handleSelectRepoCard}
-                    showVisibility={activeView === 'my-repos'}
-                  />
-                );
-              })}
-            </div>
+          /* Master-Detail Split Layout for Wide-Screen List View (aligned with card grid max width) */
+          <div className="flex-1 min-h-0 overflow-hidden px-4 sm:px-8 lg:px-10 xl:px-12 py-4">
+            <div className="w-full max-w-[1848px] mx-auto h-full flex rounded-[16px] border border-[var(--border-hairline)] overflow-hidden bg-[var(--bg-surface)]">
+              <div className="w-[410px] 2xl:w-[460px] shrink-0 h-full overflow-y-auto px-3.5 py-3.5 space-y-2 border-r border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+                {displayedRepos.map((repo) => {
+                  const isSelected =
+                    repo.full_name.toLowerCase() === activeSplitRepo.full_name.toLowerCase();
+                  return (
+                    <RepoCard
+                      key={repo.full_name}
+                      repo={repo}
+                      viewMode="list"
+                      compactSplit
+                      isActive={isSelected}
+                      categories={categories}
+                      assignedCategoryIds={repoCategories[repo.full_name.toLowerCase()] ?? []}
+                      onSelect={handleSelectRepoCard}
+                      showVisibility={activeView === 'my-repos'}
+                    />
+                  );
+                })}
+              </div>
 
-            <div className="flex-1 min-w-0 h-full overflow-hidden">
-              <RepoDetailPanel
-                repo={activeSplitRepo}
-                mode="split"
-                onOpenSettings={() => setSettingsOpen(true)}
-              />
+              <div className="flex-1 min-w-0 h-full overflow-hidden">
+                <RepoDetailPanel
+                  repo={activeSplitRepo}
+                  mode="split"
+                  onOpenSettings={() => setSettingsOpen(true)}
+                />
+              </div>
             </div>
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto px-4 sm:px-7 py-6">
+          <div className="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-10 xl:px-12 py-6">
             {activeView === 'trending' ? (
               <TrendingView onSelectRepo={setDrawerRepo} />
             ) : activeView === 'my-repos' && !token ? (
@@ -303,7 +309,7 @@ const GalleryAppShell: React.FC = () => {
                 </button>
               </div>
             ) : isLoadingData && displayedRepos.length === 0 ? (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4">
+              <div className="w-full max-w-[1848px] mx-auto grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
                 {Array.from({ length: 8 }).map((_, i) => (
                   <div
                     key={i}
@@ -345,25 +351,51 @@ const GalleryAppShell: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <div
-                className={
-                  viewMode === 'grid'
-                    ? 'grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4'
-                    : 'max-w-[960px] mx-auto space-y-2.5'
-                }
-              >
-                {displayedRepos.map((repo) => (
-                  <RepoCard
-                    key={repo.full_name}
-                    repo={repo}
-                    viewMode={viewMode}
-                    categories={categories}
-                    assignedCategoryIds={repoCategories[repo.full_name.toLowerCase()] ?? []}
-                    onSelect={handleSelectRepoCard}
-                    showVisibility={activeView === 'my-repos'}
-                  />
-                ))}
-              </div>
+              <>
+                {activeView === 'collections' &&
+                  selectedCategoryId === '__uncategorized__' &&
+                  displayedRepos.length > 0 && (
+                    <div className="w-full max-w-[1848px] mx-auto mb-5 px-4 py-3 rounded-[14px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 text-[13px] text-[var(--ink-secondary)]">
+                        <span className="w-7 h-7 rounded-[9px] bg-[var(--accent-soft)] text-[var(--accent)] inline-flex items-center justify-center shrink-0">
+                          <Sparkles className="w-3.5 h-3.5" />
+                        </span>
+                        <span>
+                          当前有 <strong className="text-[var(--ink-primary)]">{displayedRepos.length}</strong>{' '}
+                          个未分类仓库，可按主题与关键词一键智能归类（支持预览微调并自动同步私有 Gist）
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setAutoClassifyOpen(true)}
+                        className="h-8 px-3.5 rounded-[9px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>一键智能分类</span>
+                      </button>
+                    </div>
+                  )}
+
+                <div
+                  className={
+                    viewMode === 'grid'
+                      ? 'w-full max-w-[1848px] mx-auto grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4'
+                      : 'w-full max-w-[1848px] mx-auto space-y-2.5'
+                  }
+                >
+                  {displayedRepos.map((repo) => (
+                    <RepoCard
+                      key={repo.full_name}
+                      repo={repo}
+                      viewMode={viewMode}
+                      categories={categories}
+                      assignedCategoryIds={repoCategories[repo.full_name.toLowerCase()] ?? []}
+                      onSelect={handleSelectRepoCard}
+                      showVisibility={activeView === 'my-repos'}
+                    />
+                  ))}
+                </div>
+              </>
             )}
           </div>
         )}
@@ -390,6 +422,12 @@ const GalleryAppShell: React.FC = () => {
         open={addRepoOpen}
         defaultCategoryId={selectedCategoryId}
         onClose={() => setAddRepoOpen(false)}
+      />
+
+      {/* Auto Classify Modal */}
+      <AutoClassifyModal
+        open={autoClassifyOpen}
+        onClose={() => setAutoClassifyOpen(false)}
       />
 
       {/* Category Modal */}

@@ -18,6 +18,7 @@ interface HeaderBarProps {
   subtitle?: string;
   activeView: ActiveView;
   viewMode: ViewMode;
+  alignCentered?: boolean;
   onChangeViewMode: (mode: ViewMode) => void;
   sortBy: SortOption;
   onChangeSort: (sort: SortOption) => void;
@@ -36,6 +37,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   subtitle,
   activeView,
   viewMode,
+  alignCentered = true,
   onChangeViewMode,
   sortBy,
   onChangeSort,
@@ -49,10 +51,15 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onOpenMobileMenu,
 }) => {
   const { theme, toggleTheme, isLoadingData, refreshGitHubData } = useGallery();
+  const rowContainerClass = alignCentered
+    ? 'px-4 sm:px-8 lg:px-10 xl:px-12'
+    : 'px-4 sm:px-7';
+  const innerWidthClass = alignCentered ? 'w-full max-w-[1848px] mx-auto' : 'w-full';
 
   return (
     <header className="sticky top-0 z-20 bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-hairline)]">
-      <div className="px-4 sm:px-7 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div className={`${rowContainerClass} py-3.5`}>
+        <div className={`${innerWidthClass} flex flex-wrap items-center justify-between gap-3`}>
         {/* Left: Title */}
         <div className="flex items-center gap-3 min-w-0">
           <button
@@ -117,11 +124,13 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             <span>添加仓库</span>
           </button>
         </div>
+        </div>
       </div>
 
       {/* Sub-filter strip for Collections and My Repos */}
       {activeView !== 'trending' && (
-        <div className="px-4 sm:px-7 pb-3 flex flex-wrap items-center justify-between gap-2.5">
+        <div className={`${rowContainerClass} pb-3`}>
+          <div className={`${innerWidthClass} flex flex-wrap items-center justify-between gap-2.5`}>
           <div className="flex flex-wrap items-center gap-2">
             {activeView === 'my-repos' && onChangeVisibilityFilter && (
               <div className="inline-flex items-center h-8 rounded-[9px] bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-hairline)]">
@@ -197,6 +206,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             >
               <List className="w-3.5 h-3.5" />
             </button>
+          </div>
           </div>
         </div>
       )}

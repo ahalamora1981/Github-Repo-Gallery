@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -24,6 +25,7 @@ interface SidebarProps {
   onSelectView: (view: ActiveView, categoryId?: string | null) => void;
   onCreateCategory: () => void;
   onEditCategory: (category: Category) => void;
+  onOpenAutoClassify: () => void;
   onOpenSettings: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -35,6 +37,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectView,
   onCreateCategory,
   onEditCategory,
+  onOpenAutoClassify,
   onOpenSettings,
   mobileOpen,
   onCloseMobile,
@@ -84,11 +87,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="w-8 h-8 rounded-[10px] bg-[var(--accent)] text-[var(--accent-ink)] flex items-center justify-center shadow-xs">
             <Leaf className="w-4 h-4" strokeWidth={2.2} />
           </div>
-          <div>
-            <div className="text-[15px] font-semibold tracking-tight text-[var(--ink-primary)] leading-tight">
-              栖木仓
-            </div>
-            <div className="text-[11px] text-[var(--ink-muted)] leading-tight mt-0.5">
+          <div className="min-w-0">
+            <div className="text-[15px] font-semibold tracking-tight text-[var(--ink-primary)] leading-tight truncate">
               GitHub Repo Gallery
             </div>
           </div>
@@ -230,22 +230,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
 
           {categoryCounts.uncategorized > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                onSelectView('collections', '__uncategorized__');
-                onCloseMobile();
-              }}
-              className={navItemClass(
-                activeView === 'collections' && selectedCategoryId === '__uncategorized__'
-              )}
-            >
-              <span className="flex items-center gap-2.5">
-                <span className="w-2.5 h-2.5 rounded-full border border-dashed border-[var(--ink-muted)]" />
-                <span>未分类</span>
-              </span>
-              <span className="text-[12px] opacity-70">{categoryCounts.uncategorized}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectView('collections', '__uncategorized__');
+                  onCloseMobile();
+                }}
+                className={navItemClass(
+                  activeView === 'collections' && selectedCategoryId === '__uncategorized__'
+                )}
+              >
+                <span className="flex items-center gap-2.5">
+                  <span className="w-2.5 h-2.5 rounded-full border border-dashed border-[var(--ink-muted)]" />
+                  <span>未分类</span>
+                </span>
+                <span className="text-[12px] opacity-70">{categoryCounts.uncategorized}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenAutoClassify();
+                  onCloseMobile();
+                }}
+                className="mt-1.5 w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[10px] text-[12.5px] font-medium bg-[var(--accent-soft)] hover:bg-[var(--accent-soft-hover)] text-[var(--accent)] transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>一键智能分类</span>
+              </button>
+            </>
           )}
         </div>
       </div>

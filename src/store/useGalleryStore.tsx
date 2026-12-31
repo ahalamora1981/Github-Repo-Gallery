@@ -70,6 +70,10 @@ interface GalleryContextValue {
   deleteCategory: (id: string) => void;
   setRepoCategories: (fullName: string, categoryIds: string[]) => void;
   toggleRepoCategory: (fullName: string, categoryId: string) => void;
+  applyBatchClassification: (
+    newCategories: Category[],
+    assignments: Record<string, string[]>
+  ) => void;
 
   addRepoByInput: (rawInput: string, categoryIds: string[], alsoStar?: boolean) => Promise<GitHubRepo>;
   saveTrendingRepo: (repo: GitHubRepo, categoryIds: string[], alsoStar?: boolean) => Promise<void>;
@@ -576,6 +580,56 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [mutatePayload]
   );
 
+  const applyBatchClassification = useCallback(
+    (newCategories: Category[], assignments: Record<string, string[]>) => {
+      const existingIds = new Set(payload.categories.map((c) => c.id));
+      const toAdd = newCategories.filter((c) => !existingIds.has(c.id));
+      const nextValidCatIds = new Set([
+        ...payload.categories.map((c) => c.id),
+        ...toAdd.map((c) => c.id),
+      ]);
+
+      let classifiedCount = 0;
+      const cleanedEntries: Array<[string, string[]]> = [];
+      for (const [rawKey, catIds] of Object.entries(assignments)) {
+        const cleaned = Array.from(new Set(catIds.filter((cid) => nextValidCatIds.has(cid))));
+        if (cleaned.length > 0) {
+          cleanedEntries.push([rawKey.toLowerCase(), cleaned]);
+          classifiedCount += 1;
+        }
+      }
+
+      if (classifiedCount === 0 && toAdd.length === 0) return;
+
+      mutatePayload((prev) => {
+        const prevExistingIds = new Set(prev.categories.map((c) => c.id));
+        const safeAdd = toAdd.filter((c) => !prevExistingIds.has(c.id));
+        const nextCategories = [...prev.categories, ...safeAdd];
+        const validCatIds = new Set(nextCategories.map((c) => c.id));
+        const nextRepoCats = { ...prev.repoCategories };
+
+        for (const [key, catIds] of cleanedEntries) {
+          const valid = catIds.filter((cid) => validCatIds.has(cid));
+          if (valid.length > 0) {
+            nextRepoCats[key] = valid;
+          }
+        }
+
+        return {
+          ...prev,
+          categories: nextCategories,
+          repoCategories: nextRepoCats,
+        };
+      });
+
+      const parts: string[] = [];
+      if (toAdd.length > 0) parts.push(`新增 ${toAdd.length} 个分类`);
+      if (classifiedCount > 0) parts.push(`为 ${classifiedCount} 个仓库完成智能归类`);
+      notify(`已${parts.join('，并')}`, 'success');
+    },
+    [payload.categories, mutatePayload, notify]
+  );
+
   const addRepoByInput = useCallback(
     async (rawInput: string, categoryIds: string[], alsoStar = false): Promise<GitHubRepo> => {
       const parsed = parseGitHubRepoInput(rawInput);
@@ -760,6 +814,7 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     deleteCategory,
     setRepoCategories,
     toggleRepoCategory,
+    applyBatchClassification,
     addRepoByInput,
     saveTrendingRepo,
     removeRepoFromGallery,

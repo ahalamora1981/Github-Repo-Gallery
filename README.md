@@ -1,4 +1,4 @@
-# 栖木仓 · GitHub Repo Gallery
+# GitHub Repo Gallery
 
 一款个人「晨雾鼠尾草」小清新风格的在线 GitHub 仓库画廊与管理工具。
 

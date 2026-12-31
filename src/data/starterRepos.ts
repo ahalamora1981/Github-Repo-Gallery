@@ -1,9 +1,14 @@
 import type { Category, GitHubRepo } from '../types/github';
 
 export const DEFAULT_CATEGORIES: Category[] = [
-  { id: 'cat-frontend', name: '界面与前端', color: 'sage', createdAt: '2026-01-01T00:00:00.000Z' },
-  { id: 'cat-tools', name: '效率神器', color: 'mist', createdAt: '2026-01-02T00:00:00.000Z' },
-  { id: 'cat-dev', name: '开发框架', color: 'oat', createdAt: '2026-01-03T00:00:00.000Z' },
+  { id: 'cat-ai-agent', name: 'AI 与 Agent', color: 'lavender', createdAt: '2026-01-01T00:00:00.000Z' },
+  { id: 'cat-llm-infra', name: '大模型与推理', color: 'sky', createdAt: '2026-01-02T00:00:00.000Z' },
+  { id: 'cat-multimodal', name: '多模态与语音视觉', color: 'rose', createdAt: '2026-01-03T00:00:00.000Z' },
+  { id: 'cat-rag-data', name: 'RAG 与数据', color: 'moss', createdAt: '2026-01-04T00:00:00.000Z' },
+  { id: 'cat-frontend', name: '界面与前端', color: 'sage', createdAt: '2026-01-05T00:00:00.000Z' },
+  { id: 'cat-dev', name: '开发框架与后端', color: 'oat', createdAt: '2026-01-06T00:00:00.000Z' },
+  { id: 'cat-tools', name: '效率与工具', color: 'mist', createdAt: '2026-01-07T00:00:00.000Z' },
+  { id: 'cat-learning', name: '学习与精选', color: 'amber', createdAt: '2026-01-08T00:00:00.000Z' },
 ];
 
 export const STARTER_REPO_CATEGORIES: Record<string, string[]> = {

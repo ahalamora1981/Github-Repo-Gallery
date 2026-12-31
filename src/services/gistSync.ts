@@ -2,7 +2,7 @@ import type { GallerySyncPayload } from '../types/github';
 
 const API_BASE = 'https://api.github.com';
 const GIST_FILENAME = 'github-repo-gallery-data.json';
-const GIST_DESCRIPTION = '栖木仓 (GitHub Repo Gallery) 个人分类与收藏同步数据';
+const GIST_DESCRIPTION = 'GitHub Repo Gallery 个人分类与收藏同步数据';
 
 interface GistFile {
   filename: string;
