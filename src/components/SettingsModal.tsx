@@ -1,22 +1,29 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   Cloud,
   CloudDownload,
   CloudUpload,
+  Copy,
   Download,
   ExternalLink,
   Github,
   KeyRound,
   Loader2,
   LogOut,
+  RefreshCw,
   ShieldCheck,
   Upload,
   X,
 } from 'lucide-react';
 import {
+  type GitHubDeviceCodeResponse,
+  isGitHubDeviceFlowEnabled,
   isGitHubOAuthEnabled,
   loadRuntimeOAuthConfig,
+  pollGitHubDeviceToken,
+  requestGitHubDeviceCode,
   startGitHubOAuthLogin,
 } from '../services/githubOAuth';
 import { useGallery } from '../store/useGalleryStore';
@@ -48,22 +55,132 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   } = useGallery();
 
   const [oauthEnabled, setOauthEnabled] = useState<boolean>(() => isGitHubOAuthEnabled());
+  const [deviceFlowEnabled, setDeviceFlowEnabled] = useState<boolean>(() =>
+    isGitHubDeviceFlowEnabled()
+  );
   const [authTab, setAuthTab] = useState<'sso' | 'token'>(() =>
-    isGitHubOAuthEnabled() ? 'sso' : 'token'
+    isGitHubOAuthEnabled() || isGitHubDeviceFlowEnabled() ? 'sso' : 'token'
   );
   const [tokenInput, setTokenInput] = useState('');
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [isRequestingDeviceCode, setIsRequestingDeviceCode] = useState(false);
+  const [deviceFlow, setDeviceFlow] = useState<
+    (GitHubDeviceCodeResponse & { expiresAt: number }) | null
+  >(null);
+  const [remainingSeconds, setRemainingSeconds] = useState(0);
+  const [codeCopied, setCodeCopied] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!open || oauthEnabled) return;
-    loadRuntimeOAuthConfig().then((clientId) => {
-      if (clientId) {
-        setOauthEnabled(true);
+    if (!open) return;
+    loadRuntimeOAuthConfig().then((cfg) => {
+      setOauthEnabled(cfg.oauthEnabled);
+      setDeviceFlowEnabled(cfg.deviceFlowEnabled);
+      if (cfg.oauthEnabled || cfg.deviceFlowEnabled) {
         setAuthTab('sso');
       }
     });
-  }, [open, oauthEnabled]);
+  }, [open]);
+
+  // Clear active device flow when modal closes or user signs in
+  useEffect(() => {
+    if (!open || user) {
+      setDeviceFlow(null);
+      setCodeCopied(false);
+    }
+  }, [open, user]);
+
+  // Countdown timer for active Device Flow code
+  useEffect(() => {
+    if (!deviceFlow) {
+      setRemainingSeconds(0);
+      return;
+    }
+    const updateRemaining = () => {
+      const left = Math.max(0, Math.ceil((deviceFlow.expiresAt - Date.now()) / 1000));
+      setRemainingSeconds(left);
+      if (left <= 0) {
+        setDeviceFlow(null);
+        setConnectError('授权码已过期，请重新获取。');
+      }
+    };
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [deviceFlow]);
+
+  // Automatic polling for GitHub Device Flow authorization
+  useEffect(() => {
+    if (!open || !deviceFlow) return;
+
+    let cancelled = false;
+    let timerId: number | undefined;
+    let currentIntervalSec = Math.max(5, deviceFlow.interval || 5);
+    let consecutiveErrors = 0;
+
+    const scheduleNext = (delaySec: number) => {
+      if (cancelled) return;
+      timerId = window.setTimeout(runPoll, delaySec * 1000);
+    };
+
+    const runPoll = async () => {
+      if (cancelled) return;
+      if (Date.now() >= deviceFlow.expiresAt) {
+        setDeviceFlow(null);
+        setConnectError('授权码已过期，请重新获取。');
+        return;
+      }
+
+      try {
+        const res = await pollGitHubDeviceToken(deviceFlow.device_code);
+        if (cancelled) return;
+        consecutiveErrors = 0;
+
+        if (res.status === 'authorized' && res.access_token) {
+          setDeviceFlow(null);
+          try {
+            await connectToken(res.access_token);
+          } catch (err) {
+            setConnectError(err instanceof Error ? err.message : 'GitHub 账号连接失败');
+          }
+          return;
+        }
+
+        if (res.status === 'pending') {
+          scheduleNext(currentIntervalSec);
+          return;
+        }
+
+        if (res.status === 'slow_down') {
+          currentIntervalSec = res.interval ? Math.max(res.interval, currentIntervalSec + 5) : currentIntervalSec + 5;
+          scheduleNext(currentIntervalSec);
+          return;
+        }
+
+        // expired, denied, or error
+        setDeviceFlow(null);
+        setConnectError(res.error || 'GitHub 设备授权未完成，请重试。');
+      } catch (err) {
+        if (cancelled) return;
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 3) {
+          setDeviceFlow(null);
+          setConnectError(err instanceof Error ? err.message : '网络异常，轮询已中止，请重试。');
+          return;
+        }
+        scheduleNext(currentIntervalSec);
+      }
+    };
+
+    scheduleNext(currentIntervalSec);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [open, deviceFlow, connectToken]);
 
   useEffect(() => {
     if (!open) return;
@@ -95,6 +212,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     } catch (err) {
       setConnectError(err instanceof Error ? err.message : '无法启动 GitHub SSO 登录');
     }
+  };
+
+  const handleStartDeviceFlow = async () => {
+    setConnectError(null);
+    setCodeCopied(false);
+    setIsRequestingDeviceCode(true);
+    try {
+      const data = await requestGitHubDeviceCode();
+      setDeviceFlow({
+        ...data,
+        expiresAt: Date.now() + data.expires_in * 1000,
+      });
+    } catch (err) {
+      setConnectError(err instanceof Error ? err.message : '获取 GitHub 设备授权码失败');
+    } finally {
+      setIsRequestingDeviceCode(false);
+    }
+  };
+
+  const handleCopyUserCode = async () => {
+    if (!deviceFlow?.user_code) return;
+    try {
+      await navigator.clipboard.writeText(deviceFlow.user_code);
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 2000);
+    } catch {
+      notify('无法自动复制，请手动选中复制授权码', 'info');
+    }
+  };
+
+  const formatCountdown = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
   const handleExport = () => {
@@ -242,21 +393,120 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                     <span>使用 GitHub 账号一键登录</span>
                   </button>
                 </div>
+              ) : deviceFlowEnabled ? (
+                <div className="p-4 rounded-[12px] bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-3">
+                  {!deviceFlow ? (
+                    <>
+                      <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed">
+                        使用 GitHub 官方设备授权流（Device Flow）登录：无需服务端 Secret，获取 8 位授权码并在 GitHub 页面确认后，页面会自动完成连接并解锁私有仓库与私有 Gist 同步。
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleStartDeviceFlow}
+                        disabled={isConnecting || isRequestingDeviceCode}
+                        className="w-full h-10 rounded-[10px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-[13.5px] font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {isConnecting || isRequestingDeviceCode ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Github className="w-4 h-4" />
+                        )}
+                        <span>
+                          {isRequestingDeviceCode ? '正在获取授权码...' : '使用 GitHub 账号登录'}
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed">
+                        请复制下方 8 位授权码，打开 GitHub 授权页面粘贴并确认，本页将自动检测并完成登录：
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-strong)]">
+                        <span className="text-[22px] font-bold font-mono-code tracking-[0.18em] text-[var(--ink-primary)] select-all">
+                          {deviceFlow.user_code}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleCopyUserCode}
+                          className="h-8 px-3 rounded-[8px] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--ink-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                        >
+                          {codeCopied ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+                              <span>已复制</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>复制授权码</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <a
+                        href={deviceFlow.verification_uri}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => {
+                          if (!codeCopied) {
+                            void handleCopyUserCode();
+                          }
+                        }}
+                        className="w-full h-10 rounded-[10px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-[13.5px] font-medium inline-flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <span>复制并前往 GitHub 完成授权</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[12px] text-[var(--ink-muted)]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+                          <span>
+                            等待确认授权中…（剩余 {formatCountdown(remainingSeconds)}）
+                          </span>
+                        </span>
+                        <div className="inline-flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={handleStartDeviceFlow}
+                            disabled={isRequestingDeviceCode}
+                            className="inline-flex items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] cursor-pointer disabled:opacity-50"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>重新获取</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeviceFlow(null);
+                              setConnectError(null);
+                            }}
+                            className="text-[var(--ink-secondary)] hover:text-[var(--danger)] cursor-pointer"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <div className="p-4 rounded-[12px] bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[12.5px] text-[var(--ink-secondary)] space-y-2">
                   <div className="font-medium text-[var(--ink-primary)]">
-                    如何开启 GitHub SSO（OAuth 一键登录）？
+                    如何开启 GitHub OAuth 登录？
                   </div>
                   <p className="leading-relaxed">
-                    应用已内置 OAuth 回调与 Vercel Serverless 中转接口（
+                    推荐使用免 Secret 的 <strong className="text-[var(--ink-primary)]">Device Flow</strong> 模式（仅需公开的{' '}
                     <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--bg-surface)]">
-                      /api/github-oauth
+                      GITHUB_CLIENT_ID
                     </code>
-                    ），仅需 2 分钟配置环境变量即可启用：
+                    ）：
                   </p>
                   <ol className="list-decimal pl-4 space-y-1 leading-relaxed">
                     <li>
-                      在{' '}
+                      前往{' '}
                       <a
                         href="https://github.com/settings/developers"
                         target="_blank"
@@ -265,22 +515,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                       >
                         GitHub OAuth Apps <ExternalLink className="w-3 h-3" />
                       </a>{' '}
-                      新建应用，Callback URL 填当前访问地址。
+                      打开你的应用，勾选 <strong className="text-[var(--ink-primary)]">Enable Device Flow</strong> 并保存。
                     </li>
                     <li>
-                      在 Vercel 环境变量（或本地{' '}
+                      在服务端环境变量（如 Cloud Run 或本地{' '}
                       <code className="font-mono-code px-1 rounded bg-[var(--bg-surface)]">
                         .env.local
                       </code>
-                      ）填入{' '}
+                      ）配置{' '}
                       <code className="font-mono-code px-1 rounded bg-[var(--bg-surface)]">
-                        VITE_GITHUB_CLIENT_ID
+                        GITHUB_CLIENT_ID
                       </code>{' '}
-                      与{' '}
+                      即可（无需{' '}
                       <code className="font-mono-code px-1 rounded bg-[var(--bg-surface)]">
                         GITHUB_CLIENT_SECRET
                       </code>
-                      。
+                      ）。
                     </li>
                   </ol>
                   <div className="pt-1">

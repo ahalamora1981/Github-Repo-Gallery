@@ -1,35 +1,130 @@
 const OAUTH_STATE_KEY = 'rg_github_oauth_state';
 const OAUTH_SCOPES = 'repo gist read:user';
 
-let runtimeClientId: string | null = null;
-let runtimeConfigPromise: Promise<string> | null = null;
+export interface RuntimeOAuthConfig {
+  clientId: string;
+  oauthEnabled: boolean;
+  deviceFlowEnabled: boolean;
+}
+
+export interface GitHubDeviceCodeResponse {
+  device_code: string;
+  user_code: string;
+  verification_uri: string;
+  expires_in: number;
+  interval: number;
+}
+
+export interface GitHubDevicePollResponse {
+  status: 'authorized' | 'pending' | 'slow_down' | 'expired' | 'denied' | 'error';
+  access_token?: string;
+  scope?: string;
+  token_type?: string;
+  interval?: number;
+  error?: string;
+}
+
+let runtimeConfig: RuntimeOAuthConfig | null = null;
+let runtimeConfigPromise: Promise<RuntimeOAuthConfig> | null = null;
 
 export function getGitHubClientId(): string {
-  return (runtimeClientId || import.meta.env.VITE_GITHUB_CLIENT_ID || '').trim();
+  return (runtimeConfig?.clientId || import.meta.env.VITE_GITHUB_CLIENT_ID || '').trim();
 }
 
 export function isGitHubOAuthEnabled(): boolean {
-  return Boolean(getGitHubClientId());
+  return Boolean(runtimeConfig?.oauthEnabled);
 }
 
-export async function loadRuntimeOAuthConfig(): Promise<string> {
-  const existing = getGitHubClientId();
-  if (existing) return existing;
+export function isGitHubDeviceFlowEnabled(): boolean {
+  return Boolean(runtimeConfig?.deviceFlowEnabled || getGitHubClientId());
+}
+
+export async function loadRuntimeOAuthConfig(): Promise<RuntimeOAuthConfig> {
+  if (runtimeConfig) return runtimeConfig;
 
   if (!runtimeConfigPromise) {
     runtimeConfigPromise = fetch('/api/auth-config')
       .then(async (res) => {
-        if (!res.ok) return '';
-        const data = (await res.json()) as { clientId?: string; oauthEnabled?: boolean };
-        const id = (data.clientId ?? '').trim();
-        if (id) {
-          runtimeClientId = id;
+        if (!res.ok) {
+          const fallbackId = (import.meta.env.VITE_GITHUB_CLIENT_ID || '').trim();
+          return {
+            clientId: fallbackId,
+            oauthEnabled: false,
+            deviceFlowEnabled: Boolean(fallbackId),
+          };
         }
-        return id;
+        const data = (await res.json()) as {
+          clientId?: string;
+          oauthEnabled?: boolean;
+          deviceFlowEnabled?: boolean;
+        };
+        const id = (data.clientId ?? import.meta.env.VITE_GITHUB_CLIENT_ID ?? '').trim();
+        const cfg: RuntimeOAuthConfig = {
+          clientId: id,
+          oauthEnabled: Boolean(data.oauthEnabled),
+          deviceFlowEnabled: Boolean(data.deviceFlowEnabled ?? id),
+        };
+        runtimeConfig = cfg;
+        return cfg;
       })
-      .catch(() => '');
+      .catch(() => {
+        const fallbackId = (import.meta.env.VITE_GITHUB_CLIENT_ID || '').trim();
+        return {
+          clientId: fallbackId,
+          oauthEnabled: false,
+          deviceFlowEnabled: Boolean(fallbackId),
+        };
+      });
   }
   return runtimeConfigPromise;
+}
+
+export async function requestGitHubDeviceCode(): Promise<GitHubDeviceCodeResponse> {
+  const res = await fetch('/api/github-device-code', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Partial<GitHubDeviceCodeResponse> & {
+    error?: string;
+  };
+
+  if (!res.ok || !data.device_code || !data.user_code) {
+    throw new Error(data.error || '获取 GitHub 设备授权码失败，请检查服务端配置。');
+  }
+
+  return {
+    device_code: data.device_code,
+    user_code: data.user_code,
+    verification_uri: data.verification_uri || 'https://github.com/login/device',
+    expires_in: Number(data.expires_in) || 900,
+    interval: Number(data.interval) || 5,
+  };
+}
+
+export async function pollGitHubDeviceToken(deviceCode: string): Promise<GitHubDevicePollResponse> {
+  const res = await fetch('/api/github-device-poll', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ device_code: deviceCode }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Partial<GitHubDevicePollResponse>;
+  if (!res.ok && !data.status) {
+    return {
+      status: 'error',
+      error: data.error || '轮询 GitHub 授权状态失败。',
+    };
+  }
+
+  return {
+    status: data.status || 'error',
+    access_token: data.access_token,
+    scope: data.scope,
+    token_type: data.token_type,
+    interval: data.interval,
+    error: data.error,
+  };
 }
 
 export function getGitHubRedirectUri(): string {

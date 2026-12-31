@@ -69,8 +69,141 @@ const server = http.createServer(async (req, res) => {
     const { clientId, clientSecret } = getOAuthEnv();
     sendJson(res, 200, {
       oauthEnabled: Boolean(clientId && clientSecret),
+      deviceFlowEnabled: Boolean(clientId),
       clientId: clientId || '',
     });
+    return;
+  }
+
+  if (pathname === '/api/github-device-code' && req.method === 'POST') {
+    const { clientId } = getOAuthEnv();
+    if (!clientId) {
+      sendJson(res, 500, {
+        error: '服务端尚未配置 GITHUB_CLIENT_ID 环境变量。',
+      });
+      return;
+    }
+
+    try {
+      const deviceRes = await fetch('https://github.com/login/device/code', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          client_id: clientId,
+          scope: 'repo gist read:user',
+        }),
+      });
+
+      const data = await deviceRes.json();
+      if (!deviceRes.ok || data.error || !data.device_code || !data.user_code) {
+        const rawErr = data.error_description || data.error || '';
+        const friendlyErr =
+          data.error === 'unauthorized_client' || /device flow/i.test(rawErr)
+            ? 'GitHub OAuth App 尚未开启 Device Flow：请前往 GitHub OAuth App 设置页勾选 "Enable Device Flow" 并保存后再试。'
+            : rawErr || '获取 GitHub 设备授权码失败';
+        sendJson(res, 400, { error: friendlyErr });
+        return;
+      }
+
+      sendJson(res, 200, {
+        device_code: data.device_code,
+        user_code: data.user_code,
+        verification_uri: data.verification_uri || 'https://github.com/login/device',
+        expires_in: Number(data.expires_in) || 900,
+        interval: Number(data.interval) || 5,
+      });
+    } catch (err) {
+      sendJson(res, 500, {
+        error: err instanceof Error ? err.message : '请求 GitHub 设备授权码异常',
+      });
+    }
+    return;
+  }
+
+  if (pathname === '/api/github-device-poll' && req.method === 'POST') {
+    const { clientId } = getOAuthEnv();
+    if (!clientId) {
+      sendJson(res, 500, {
+        error: '服务端尚未配置 GITHUB_CLIENT_ID 环境变量。',
+      });
+      return;
+    }
+
+    try {
+      const body = await readJsonBody(req);
+      const deviceCode = typeof body.device_code === 'string' ? body.device_code.trim() : '';
+      if (!deviceCode) {
+        sendJson(res, 400, { status: 'error', error: '缺少 device_code 参数。' });
+        return;
+      }
+
+      const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          client_id: clientId,
+          device_code: deviceCode,
+          grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        }),
+      });
+
+      const data = await tokenRes.json();
+
+      if (data.access_token) {
+        sendJson(res, 200, {
+          status: 'authorized',
+          access_token: data.access_token,
+          scope: data.scope,
+          token_type: data.token_type,
+        });
+        return;
+      }
+
+      if (data.error === 'authorization_pending') {
+        sendJson(res, 200, { status: 'pending' });
+        return;
+      }
+
+      if (data.error === 'slow_down') {
+        sendJson(res, 200, {
+          status: 'slow_down',
+          interval: Number(data.interval) || undefined,
+        });
+        return;
+      }
+
+      if (data.error === 'expired_token') {
+        sendJson(res, 200, {
+          status: 'expired',
+          error: '授权码已过期，请重新获取。',
+        });
+        return;
+      }
+
+      if (data.error === 'access_denied') {
+        sendJson(res, 200, {
+          status: 'denied',
+          error: '你取消了 GitHub 授权。',
+        });
+        return;
+      }
+
+      sendJson(res, 400, {
+        status: 'error',
+        error: data.error_description || data.error || '检查 GitHub 授权状态失败',
+      });
+    } catch (err) {
+      sendJson(res, 500, {
+        status: 'error',
+        error: err instanceof Error ? err.message : '轮询 GitHub 授权状态异常',
+      });
+    }
     return;
   }
 
