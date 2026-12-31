@@ -67,6 +67,62 @@ export interface GitHubCommit {
   } | null;
 }
 
+export interface GitHubPullRequest {
+  id: number;
+  number: number;
+  title: string;
+  body: string | null;
+  html_url: string;
+  state: 'open' | 'closed';
+  merged_at?: string | null;
+  pull_request?: {
+    merged_at?: string | null;
+  };
+  created_at: string;
+  updated_at: string;
+  user?: {
+    login: string;
+    avatar_url: string;
+  } | null;
+}
+
+export type WatchSource = 'releases' | 'prs' | 'commits';
+
+export interface WatchRule {
+  id: string;
+  /** lowercase "owner/repo" */
+  repoFullName: string;
+  /** Optional keywords (case-insensitive). Empty = monitor all new releases */
+  keywords: string[];
+  sources: WatchSource[];
+  createdAt: string;
+  /** ISO timestamp of the latest item marked as read by the user */
+  lastSeenAt?: string;
+}
+
+export interface WatchHit {
+  id: string;
+  repoFullName: string;
+  source: WatchSource;
+  title: string;
+  snippet?: string;
+  url: string;
+  publishedAt: string;
+  matchedKeywords: string[];
+  badge: string;
+  isUnread: boolean;
+}
+
+export interface WatchRepoScanResult {
+  repoFullName: string;
+  checkedAt: string;
+  latestReleaseTag?: string;
+  latestReleaseUrl?: string;
+  latestReleaseDate?: string;
+  hits: WatchHit[];
+  error?: string;
+}
+
 export type CategoryColor =
   | 'sage'
   | 'mist'
@@ -94,6 +150,8 @@ export interface GallerySyncPayload {
   manualRepos: string[];
   /** lowercase "owner/repo" hidden/removed from Starred view */
   hiddenRepos?: string[];
+  /** Watched repositories for Release / PR / Commit keyword radar */
+  watchRules?: WatchRule[];
 }
 
 export interface RateLimitInfo {
@@ -103,7 +161,7 @@ export interface RateLimitInfo {
 }
 
 export type TrendingPeriod = 'daily' | 'weekly' | 'monthly';
-export type ActiveView = 'collections' | 'my-repos' | 'trending';
+export type ActiveView = 'collections' | 'my-repos' | 'trending' | 'radar';
 export type SortOption = 'pushed' | 'stars' | 'name';
 export type ViewMode = 'grid' | 'list';
 export type ThemeMode = 'light' | 'dark';

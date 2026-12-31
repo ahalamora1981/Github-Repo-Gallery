@@ -7,6 +7,7 @@ interface RepoDetailDrawerProps {
   onClose: () => void;
   onRepoUpdated?: (repo: GitHubRepo) => void;
   onOpenSettings?: () => void;
+  onOpenWatchRule?: (repoFullName: string) => void;
 }
 
 export const RepoDetailDrawer: React.FC<RepoDetailDrawerProps> = ({
@@ -14,6 +15,7 @@ export const RepoDetailDrawer: React.FC<RepoDetailDrawerProps> = ({
   onClose,
   onRepoUpdated,
   onOpenSettings,
+  onOpenWatchRule,
 }) => {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
@@ -50,6 +52,7 @@ export const RepoDetailDrawer: React.FC<RepoDetailDrawerProps> = ({
           onClose={onClose}
           onRepoUpdated={onRepoUpdated}
           onOpenSettings={onOpenSettings}
+          onOpenWatchRule={onOpenWatchRule}
           onConfirmModalChange={setConfirmOpen}
         />
       </section>

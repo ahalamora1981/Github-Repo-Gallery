@@ -1,5 +1,6 @@
 import type {
   GitHubCommit,
+  GitHubPullRequest,
   GitHubRelease,
   GitHubRepo,
   GitHubUser,
@@ -108,7 +109,7 @@ export async function fetchCurrentUser(token: string): Promise<GitHubUser> {
 
 export async function fetchMyRepos(token: string): Promise<GitHubRepo[]> {
   const results: GitHubRepo[] = [];
-  for (let page = 1; page <= 2; page += 1) {
+  for (let page = 1; page <= 10; page += 1) {
     const { data } = await requestJson<GitHubRepo[]>(
       `/user/repos?affiliation=owner,collaborator&sort=pushed&direction=desc&per_page=100&page=${page}`,
       token
@@ -119,9 +120,9 @@ export async function fetchMyRepos(token: string): Promise<GitHubRepo[]> {
   return results;
 }
 
-export async function fetchStarredRepos(token: string): Promise<GitHubRepo[]> {
+export async function fetchStarredRepos(token: string, maxPages = 20): Promise<GitHubRepo[]> {
   const results: GitHubRepo[] = [];
-  for (let page = 1; page <= 2; page += 1) {
+  for (let page = 1; page <= maxPages; page += 1) {
     const { data } = await requestJson<GitHubRepo[]>(
       `/user/starred?sort=created&direction=desc&per_page=100&page=${page}`,
       token
@@ -130,6 +131,14 @@ export async function fetchStarredRepos(token: string): Promise<GitHubRepo[]> {
     if (data.length < 100) break;
   }
   return results;
+}
+
+export async function fetchLatestStarredPage(token: string): Promise<GitHubRepo[]> {
+  const { data } = await requestJson<GitHubRepo[]>(
+    '/user/starred?sort=created&direction=desc&per_page=100&page=1',
+    token
+  );
+  return data;
 }
 
 export async function fetchRepoByFullName(fullName: string, token?: string): Promise<GitHubRepo> {
@@ -287,10 +296,11 @@ export async function fetchRepoReadme(
 export async function fetchRepoReleases(
   owner: string,
   repo: string,
-  token?: string
+  token?: string,
+  perPage = 8
 ): Promise<GitHubRelease[]> {
   const { data } = await requestJson<GitHubRelease[]>(
-    `/repos/${owner}/${repo}/releases?per_page=8`,
+    `/repos/${owner}/${repo}/releases?per_page=${perPage}`,
     token
   );
   return data.filter((r) => !r.draft);
@@ -299,11 +309,60 @@ export async function fetchRepoReleases(
 export async function fetchRepoCommits(
   owner: string,
   repo: string,
-  token?: string
+  token?: string,
+  perPage = 15
 ): Promise<GitHubCommit[]> {
   const { data } = await requestJson<GitHubCommit[]>(
-    `/repos/${owner}/${repo}/commits?per_page=15`,
+    `/repos/${owner}/${repo}/commits?per_page=${perPage}`,
     token
   );
   return data;
+}
+
+export async function fetchRepoPullRequests(
+  owner: string,
+  repo: string,
+  token?: string,
+  perPage = 30
+): Promise<GitHubPullRequest[]> {
+  const { data } = await requestJson<GitHubPullRequest[]>(
+    `/repos/${owner}/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=${perPage}`,
+    token
+  );
+  return data;
+}
+
+interface SearchIssuesResponse {
+  total_count: number;
+  items: GitHubPullRequest[];
+}
+
+export async function searchRepoPullRequests(
+  owner: string,
+  repo: string,
+  keywords: string[],
+  token?: string,
+  perPage = 12
+): Promise<GitHubPullRequest[]> {
+  const cleaned = keywords.map((k) => k.trim()).filter(Boolean).slice(0, 6);
+  if (cleaned.length === 0) {
+    return fetchRepoPullRequests(owner, repo, token, perPage);
+  }
+
+  const termExpr =
+    cleaned.length === 1
+      ? `"${cleaned[0].replace(/"/g, '')}"`
+      : `(${cleaned.map((k) => `"${k.replace(/"/g, '')}"`).join(' OR ')})`;
+  const query = `repo:${owner}/${repo} is:pr ${termExpr}`;
+
+  try {
+    const { data } = await requestJson<SearchIssuesResponse>(
+      `/search/issues?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=${perPage}`,
+      token
+    );
+    return data.items;
+  } catch {
+    // Fallback to recent PR list if Search API rate limit (30/min) is temporarily hit
+    return fetchRepoPullRequests(owner, repo, token, 30);
+  }
 }

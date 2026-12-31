@@ -16,6 +16,7 @@ import {
   GitFork,
   Globe,
   PanelRightOpen,
+  Radar,
   RefreshCw,
   Scale,
   Star,
@@ -46,6 +47,7 @@ export interface RepoDetailPanelProps {
   onClose?: () => void;
   onRepoUpdated?: (repo: GitHubRepo) => void;
   onOpenSettings?: () => void;
+  onOpenWatchRule?: (repoFullName: string) => void;
   onConfirmModalChange?: (open: boolean) => void;
 }
 
@@ -91,12 +93,14 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
   onClose,
   onRepoUpdated,
   onOpenSettings,
+  onOpenWatchRule,
   onConfirmModalChange,
 }) => {
   const {
     token,
     categories,
     repoCategories,
+    watchRules,
     toggleRepoCategory,
     isRepoInGallery,
     saveTrendingRepo,
@@ -174,6 +178,7 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
   const inGallery = isRepoInGallery(liveRepo.full_name);
   const isStarred = starredSet.has(repoKey);
   const assignedCatIds = repoCategories[repoKey] ?? [];
+  const activeWatchRule = watchRules.find((r) => r.repoFullName === repoKey);
 
   const handleCopyClone = async () => {
     const cmd = `git clone ${liveRepo.clone_url || `https://github.com/${liveRepo.full_name}.git`}`;
@@ -323,6 +328,28 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
             {copiedClone ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
             {copiedClone ? '已复制' : '复制 Clone'}
           </button>
+
+          {onOpenWatchRule && (
+            <button
+              type="button"
+              onClick={() => onOpenWatchRule(liveRepo.full_name)}
+              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12.5px] font-medium border transition-colors cursor-pointer ${
+                activeWatchRule
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-transparent hover:bg-[var(--accent-soft-hover)]'
+                  : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-secondary)] border-[var(--border-hairline)]'
+              }`}
+              title="加入更新雷达，追踪新 Release 或关键词（如 Qwen3.6）"
+            >
+              <Radar className="w-3.5 h-3.5" />
+              <span>
+                {activeWatchRule
+                  ? activeWatchRule.keywords.length > 0
+                    ? `雷达追踪中 (${activeWatchRule.keywords.length} 关键词)`
+                    : '雷达追踪中'
+                  : '雷达追踪'}
+              </span>
+            </button>
+          )}
 
           {inGallery ? (
             <button

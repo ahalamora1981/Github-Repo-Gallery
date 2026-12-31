@@ -5,6 +5,7 @@ import { AutoClassifyModal } from './components/AutoClassifyModal';
 import { CategoryModal } from './components/CategoryModal';
 import { CommandSearch } from './components/CommandSearch';
 import { HeaderBar } from './components/HeaderBar';
+import { RadarView } from './components/RadarView';
 import { RepoCard } from './components/RepoCard';
 import { RepoDetailDrawer } from './components/RepoDetailDrawer';
 import { RepoDetailPanel } from './components/RepoDetailPanel';
@@ -12,6 +13,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { ToastBar } from './components/ToastBar';
 import { TrendingView } from './components/TrendingView';
+import { WatchRuleModal } from './components/WatchRuleModal';
 import { GalleryProvider, useGallery } from './store/useGalleryStore';
 import type { ActiveView, Category, GitHubRepo, SortOption, ViewMode } from './types/github';
 
@@ -38,6 +40,7 @@ const GalleryAppShell: React.FC = () => {
     repoCategories,
     collectionRepos,
     myRepos,
+    watchRules,
     isLoadingData,
   } = useGallery();
 
@@ -55,6 +58,8 @@ const GalleryAppShell: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [addRepoOpen, setAddRepoOpen] = useState(false);
   const [autoClassifyOpen, setAutoClassifyOpen] = useState(false);
+  const [watchModalOpen, setWatchModalOpen] = useState(false);
+  const [watchModalRepo, setWatchModalRepo] = useState<string | undefined>(undefined);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
@@ -135,6 +140,7 @@ const GalleryAppShell: React.FC = () => {
   const isSplitListActive =
     viewMode === 'list' &&
     activeView !== 'trending' &&
+    activeView !== 'radar' &&
     isWideScreen &&
     displayedRepos.length > 0 &&
     !(activeView === 'my-repos' && !token);
@@ -169,8 +175,22 @@ const GalleryAppShell: React.FC = () => {
     }
   };
 
+  const handleOpenWatchModal = (repoFullName?: string) => {
+    setWatchModalRepo(repoFullName);
+    setWatchModalOpen(true);
+  };
+
   // Header Title & Subtitle
   const { pageTitle, pageSubtitle } = useMemo(() => {
+    if (activeView === 'radar') {
+      return {
+        pageTitle: '更新雷达',
+        pageSubtitle:
+          watchRules.length > 0
+            ? `正在追踪 ${watchRules.length} 个重点仓库的新版本 Release 与关键词动态`
+            : '追踪重点仓库的新版本 Release、PR 与 Commit 关键词动态',
+      };
+    }
     if (activeView === 'trending') {
       return {
         pageTitle: '发现流行仓库',
@@ -204,7 +224,7 @@ const GalleryAppShell: React.FC = () => {
         ? `共 ${displayedRepos.length} 个收藏仓库，已与你的 GitHub 账号同步`
         : `已为你预置 ${displayedRepos.length} 个精选开源示例，点击即可实时浏览 README 与动态`,
     };
-  }, [activeView, selectedCategoryId, categories, displayedRepos.length, myRepos.length, token]);
+  }, [activeView, selectedCategoryId, categories, displayedRepos.length, myRepos.length, watchRules.length, token]);
 
   return (
     <div className="flex h-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
@@ -280,13 +300,19 @@ const GalleryAppShell: React.FC = () => {
                   repo={activeSplitRepo}
                   mode="split"
                   onOpenSettings={() => setSettingsOpen(true)}
+                  onOpenWatchRule={handleOpenWatchModal}
                 />
               </div>
             </div>
           </div>
         ) : (
           <div className="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-10 xl:px-12 py-6">
-            {activeView === 'trending' ? (
+            {activeView === 'radar' ? (
+              <RadarView
+                onSelectRepo={setDrawerRepo}
+                onOpenWatchModal={handleOpenWatchModal}
+              />
+            ) : activeView === 'trending' ? (
               <TrendingView onSelectRepo={setDrawerRepo} />
             ) : activeView === 'my-repos' && !token ? (
               <div className="max-w-md mx-auto mt-14 p-7 rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-center">
@@ -401,12 +427,13 @@ const GalleryAppShell: React.FC = () => {
         )}
       </main>
 
-      {/* Detail Slide-over Drawer (for Grid view, Trending, and narrow screens) */}
+      {/* Detail Slide-over Drawer (for Grid view, Trending, Radar, and narrow screens) */}
       <RepoDetailDrawer
         repo={drawerRepo}
         onClose={() => setDrawerRepo(null)}
         onRepoUpdated={setDrawerRepo}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenWatchRule={handleOpenWatchModal}
       />
 
       {/* Global Search (Ctrl/Cmd + K) */}
@@ -428,6 +455,13 @@ const GalleryAppShell: React.FC = () => {
       <AutoClassifyModal
         open={autoClassifyOpen}
         onClose={() => setAutoClassifyOpen(false)}
+      />
+
+      {/* Watch Rule Modal */}
+      <WatchRuleModal
+        open={watchModalOpen}
+        initialRepoFullName={watchModalRepo}
+        onClose={() => setWatchModalOpen(false)}
       />
 
       {/* Category Modal */}

@@ -9,6 +9,7 @@ import { pullGalleryFromGist, pushGalleryToGist } from '../services/gistSync';
 import { consumeGitHubOAuthCallback } from '../services/githubOAuth';
 import {
   fetchCurrentUser,
+  fetchLatestStarredPage,
   fetchMyRepos,
   fetchRepoByFullName,
   fetchStarredRepos,
@@ -17,6 +18,7 @@ import {
   subscribeRateLimit,
   unstarRepo,
 } from '../services/githubApi';
+import { scanWatchRule } from '../services/radarScan';
 import type {
   Category,
   CategoryColor,
@@ -25,6 +27,9 @@ import type {
   GitHubUser,
   RateLimitInfo,
   ThemeMode,
+  WatchRepoScanResult,
+  WatchRule,
+  WatchSource,
 } from '../types/github';
 import { parseGitHubRepoInput } from '../utils/format';
 
@@ -33,6 +38,7 @@ const STORAGE_KEYS = {
   theme: 'rg_theme',
   payload: 'rg_gallery_payload_v1',
   repoCache: 'rg_repo_cache_v1',
+  radarResults: 'rg_radar_results_v1',
   gistId: 'rg_gist_id',
   autoSync: 'rg_auto_sync',
   lastSyncedAt: 'rg_last_synced_at',
@@ -80,6 +86,21 @@ interface GalleryContextValue {
   removeRepoFromGallery: (fullName: string, alsoUnstar?: boolean) => Promise<void>;
   refreshSingleRepo: (fullName: string) => Promise<GitHubRepo>;
   isRepoInGallery: (fullName: string) => boolean;
+  getCachedRepo: (fullName: string) => GitHubRepo | undefined;
+
+  watchRules: WatchRule[];
+  radarResults: Record<string, WatchRepoScanResult>;
+  isScanningRadar: boolean;
+  scanningRepoKey: string | null;
+  radarUnreadCount: number;
+  upsertWatchRule: (
+    rawRepoInput: string,
+    keywords: string[],
+    sources: WatchSource[]
+  ) => Promise<WatchRule>;
+  removeWatchRule: (repoFullName: string) => void;
+  markWatchRuleSeen: (repoFullName?: string) => void;
+  scanRadar: (repoFullName?: string) => Promise<void>;
 
   gistId: string | null;
   autoSync: boolean;
@@ -110,6 +131,7 @@ function loadInitialPayload(): GallerySyncPayload {
           repoCategories: parsed.repoCategories ?? {},
           manualRepos: parsed.manualRepos ?? [],
           hiddenRepos: parsed.hiddenRepos ?? [],
+          watchRules: Array.isArray(parsed.watchRules) ? parsed.watchRules : [],
         };
       }
     }
@@ -124,6 +146,7 @@ function loadInitialPayload(): GallerySyncPayload {
     repoCategories: STARTER_REPO_CATEGORIES,
     manualRepos: STARTER_MANUAL_REPOS,
     hiddenRepos: [],
+    watchRules: [],
   };
 }
 
@@ -137,6 +160,21 @@ function loadInitialCache(): Record<string, GitHubRepo> {
     // ignore
   }
   return { ...STARTER_REPO_CACHE };
+}
+
+function loadInitialRadarResults(): Record<string, WatchRepoScanResult> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.radarResults);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, WatchRepoScanResult>;
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return {};
 }
 
 function loadInitialTheme(): ThemeMode {
@@ -154,6 +192,11 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
   const [payload, setPayload] = useState<GallerySyncPayload>(loadInitialPayload);
   const [repoCache, setRepoCache] = useState<Record<string, GitHubRepo>>(loadInitialCache);
+  const [radarResults, setRadarResults] = useState<Record<string, WatchRepoScanResult>>(
+    loadInitialRadarResults
+  );
+  const [isScanningRadar, setIsScanningRadar] = useState(false);
+  const [scanningRepoKey, setScanningRepoKey] = useState<string | null>(null);
   const [starredRepoKeys, setStarredRepoKeys] = useState<string[]>([]);
   const [myRepos, setMyRepos] = useState<GitHubRepo[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(false);
@@ -171,6 +214,8 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const dirtyRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
+  const lastStarCheckAtRef = useRef<number>(0);
+  const silentSyncInFlightRef = useRef<boolean>(false);
 
   const notify = useCallback((message: string, type: 'success' | 'info' | 'error' = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -204,6 +249,14 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // storage quota exceeded
     }
   }, [repoCache]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.radarResults, JSON.stringify(radarResults));
+    } catch {
+      // storage quota exceeded
+    }
+  }, [radarResults]);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
@@ -260,6 +313,7 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setUser(profile);
         setMyRepos(owned);
         setStarredRepoKeys(starred.map((r) => r.full_name.toLowerCase()));
+        lastStarCheckAtRef.current = Date.now();
 
         setRepoCache((prev) => {
           const next = { ...prev };
@@ -279,14 +333,21 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (remote) {
               setGistId(remote.gistId);
               localStorage.setItem(STORAGE_KEYS.gistId, remote.gistId);
-              setPayload(remote.payload);
+              setPayload({
+                ...remote.payload,
+                watchRules: Array.isArray(remote.payload.watchRules) ? remote.payload.watchRules : [],
+              });
               dirtyRef.current = false;
               const nowIso = new Date().toISOString();
               setLastSyncedAt(nowIso);
               localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
               setSyncStatus('synced');
               setSyncError(null);
-              await hydrateMissingManualRepos(remote.payload.manualRepos ?? [], activeToken);
+              const watchKeys = (remote.payload.watchRules ?? []).map((w) => w.repoFullName);
+              await hydrateMissingManualRepos(
+                Array.from(new Set([...(remote.payload.manualRepos ?? []), ...watchKeys])),
+                activeToken
+              );
             } else {
               setSyncStatus('idle');
             }
@@ -329,6 +390,67 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         notify(err instanceof Error ? err.message : 'GitHub 账号连接失败', 'error');
       });
   }, [token, loadGitHubAccountData, notify]);
+
+  // Silent incremental Star check when user switches back to this browser tab (2-min throttle)
+  useEffect(() => {
+    if (!token) return;
+    const CHECK_COOLDOWN_MS = 2 * 60 * 1000;
+
+    const checkLatestStars = async () => {
+      if (document.visibilityState !== 'visible') return;
+      if (silentSyncInFlightRef.current || isLoadingData) return;
+      if (Date.now() - lastStarCheckAtRef.current < CHECK_COOLDOWN_MS) return;
+
+      silentSyncInFlightRef.current = true;
+      lastStarCheckAtRef.current = Date.now();
+      try {
+        const latestPage = await fetchLatestStarredPage(token);
+        if (!latestPage.length) return;
+
+        const existing = new Set(starredRepoKeys);
+        const freshKeys = latestPage
+          .map((r) => r.full_name.toLowerCase())
+          .filter((k) => !existing.has(k));
+
+        if (freshKeys.length > 0) {
+          setStarredRepoKeys((prev) => {
+            const prevSet = new Set(prev);
+            const uniqueFresh = freshKeys.filter((k) => !prevSet.has(k));
+            return uniqueFresh.length > 0 ? [...uniqueFresh, ...prev] : prev;
+          });
+        }
+
+        setRepoCache((prev) => {
+          const next = { ...prev };
+          latestPage.forEach((r) => {
+            next[r.full_name.toLowerCase()] = r;
+          });
+          return next;
+        });
+
+        if (freshKeys.length > 0) {
+          notify(`检测到 ${freshKeys.length} 个新 Star 仓库，已同步到收藏（可一键智能分类）`, 'success');
+        }
+      } catch {
+        // Silent background check: ignore transient network errors
+      } finally {
+        silentSyncInFlightRef.current = false;
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkLatestStars();
+      }
+    };
+
+    window.addEventListener('focus', handleVisibility);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', handleVisibility);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [token, isLoadingData, starredRepoKeys, notify]);
 
   const syncWithGist = useCallback(
     async (mode: 'smart' | 'pull' | 'push' = 'smart') => {
@@ -767,6 +889,208 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [collectionKeySet]
   );
 
+  const getCachedRepo = useCallback(
+    (fullName: string) => repoCache[fullName.toLowerCase()],
+    [repoCache]
+  );
+
+  const watchRules = useMemo(() => payload.watchRules ?? [], [payload.watchRules]);
+
+  const radarUnreadCount = useMemo(() => {
+    let total = 0;
+    for (const rule of watchRules) {
+      const scan = radarResults[rule.repoFullName];
+      if (!scan) continue;
+      for (const hit of scan.hits) {
+        if (rule.lastSeenAt) {
+          const pubMs = Date.parse(hit.publishedAt);
+          const seenMs = Date.parse(rule.lastSeenAt);
+          if (!Number.isNaN(pubMs) && !Number.isNaN(seenMs)) {
+            if (pubMs > seenMs) total += 1;
+            continue;
+          }
+        }
+        if (hit.isUnread) total += 1;
+      }
+    }
+    return total;
+  }, [watchRules, radarResults]);
+
+  const scanRadar = useCallback(
+    async (targetRepoFullName?: string) => {
+      const targets = targetRepoFullName
+        ? watchRules.filter((r) => r.repoFullName === targetRepoFullName.toLowerCase())
+        : watchRules;
+      if (targets.length === 0) return;
+
+      if (targetRepoFullName) {
+        setScanningRepoKey(targetRepoFullName.toLowerCase());
+      } else {
+        setIsScanningRadar(true);
+      }
+
+      try {
+        // Scan with bounded concurrency (3) to stay fast yet gentle on GitHub API
+        const concurrency = 3;
+        let idx = 0;
+        const updates: Record<string, WatchRepoScanResult> = {};
+
+        const worker = async () => {
+          while (idx < targets.length) {
+            const current = targets[idx];
+            idx += 1;
+            const res = await scanWatchRule(current, token || undefined);
+            updates[current.repoFullName] = res;
+          }
+        };
+
+        await Promise.all(
+          Array.from({ length: Math.min(concurrency, targets.length) }, () => worker())
+        );
+
+        setRadarResults((prev) => ({ ...prev, ...updates }));
+
+        if (!targetRepoFullName) {
+          const hitTotal = Object.values(updates).reduce((sum, r) => sum + r.hits.length, 0);
+          notify(`雷达扫描完成：已检查 ${targets.length} 个追踪仓库，发现 ${hitTotal} 条匹配动态`, 'success');
+        }
+      } catch (err) {
+        notify(err instanceof Error ? err.message : '雷达扫描失败', 'error');
+      } finally {
+        if (targetRepoFullName) {
+          setScanningRepoKey(null);
+        } else {
+          setIsScanningRadar(false);
+        }
+      }
+    },
+    [watchRules, token, notify]
+  );
+
+  const upsertWatchRule = useCallback(
+    async (
+      rawRepoInput: string,
+      keywords: string[],
+      sources: WatchSource[]
+    ): Promise<WatchRule> => {
+      const parsed = parseGitHubRepoInput(rawRepoInput);
+      if (!parsed) {
+        throw new Error('请输入有效的 GitHub 仓库地址或 owner/repo 格式');
+      }
+      const key = parsed.toLowerCase();
+
+      // Ensure repo metadata is cached (supports watching repos even if not yet starred)
+      if (!repoCache[key]) {
+        try {
+          const fresh = await fetchRepoByFullName(parsed, token || undefined);
+          setRepoCache((prev) => ({ ...prev, [fresh.full_name.toLowerCase()]: fresh }));
+        } catch (err) {
+          throw new Error(
+            err instanceof Error ? err.message : `未能找到仓库 ${parsed}，请检查拼写或权限`
+          );
+        }
+      }
+
+      const cleanedKeywords = Array.from(
+        new Set(keywords.map((k) => k.trim()).filter(Boolean))
+      );
+      const cleanedSources: WatchSource[] =
+        sources.length > 0 ? Array.from(new Set(sources)) : ['releases'];
+
+      const existing = watchRules.find((r) => r.repoFullName === key);
+      const nextRule: WatchRule = existing
+        ? {
+            ...existing,
+            keywords: cleanedKeywords,
+            sources: cleanedSources,
+          }
+        : {
+            id: `watch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+            repoFullName: key,
+            keywords: cleanedKeywords,
+            sources: cleanedSources,
+            createdAt: new Date().toISOString(),
+          };
+
+      mutatePayload((prev) => {
+        const list = prev.watchRules ?? [];
+        const exists = list.some((r) => r.repoFullName === key);
+        return {
+          ...prev,
+          watchRules: exists
+            ? list.map((r) => (r.repoFullName === key ? nextRule : r))
+            : [nextRule, ...list],
+        };
+      });
+
+      notify(
+        existing ? `已更新 ${parsed} 的雷达追踪规则` : `已将 ${parsed} 加入更新雷达`,
+        'success'
+      );
+
+      // Immediately run a scan for this watched repo so user sees results right away
+      setScanningRepoKey(key);
+      scanWatchRule(nextRule, token || undefined)
+        .then((res) => {
+          setRadarResults((prev) => ({ ...prev, [key]: res }));
+        })
+        .catch(() => {
+          // ignore background initial scan failure
+        })
+        .finally(() => {
+          setScanningRepoKey((curr) => (curr === key ? null : curr));
+        });
+
+      return nextRule;
+    },
+    [repoCache, token, watchRules, mutatePayload, notify]
+  );
+
+  const removeWatchRule = useCallback(
+    (repoFullName: string) => {
+      const key = repoFullName.toLowerCase();
+      mutatePayload((prev) => ({
+        ...prev,
+        watchRules: (prev.watchRules ?? []).filter((r) => r.repoFullName !== key),
+      }));
+      setRadarResults((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      notify(`已取消追踪 ${repoFullName}`, 'info');
+    },
+    [mutatePayload, notify]
+  );
+
+  const markWatchRuleSeen = useCallback(
+    (repoFullName?: string) => {
+      const nowIso = new Date().toISOString();
+      const targetKey = repoFullName?.toLowerCase();
+      mutatePayload((prev) => ({
+        ...prev,
+        watchRules: (prev.watchRules ?? []).map((r) =>
+          !targetKey || r.repoFullName === targetKey ? { ...r, lastSeenAt: nowIso } : r
+        ),
+      }));
+      setRadarResults((prev) => {
+        const next: Record<string, WatchRepoScanResult> = {};
+        for (const [k, res] of Object.entries(prev)) {
+          if (!targetKey || k === targetKey) {
+            next[k] = {
+              ...res,
+              hits: res.hits.map((h) => ({ ...h, isUnread: false })),
+            };
+          } else {
+            next[k] = res;
+          }
+        }
+        return next;
+      });
+    },
+    [mutatePayload]
+  );
+
   const exportBackupJson = useCallback(() => {
     return JSON.stringify(payload, null, 2);
   }, [payload]);
@@ -784,10 +1108,15 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         repoCategories: parsed.repoCategories ?? {},
         manualRepos: parsed.manualRepos ?? [],
         hiddenRepos: parsed.hiddenRepos ?? [],
+        watchRules: Array.isArray(parsed.watchRules) ? parsed.watchRules : [],
       };
       dirtyRef.current = true;
       setPayload(nextPayload);
-      await hydrateMissingManualRepos(nextPayload.manualRepos, token || undefined);
+      const watchKeys = (nextPayload.watchRules ?? []).map((w) => w.repoFullName);
+      await hydrateMissingManualRepos(
+        Array.from(new Set([...nextPayload.manualRepos, ...watchKeys])),
+        token || undefined
+      );
       notify('已导入本地备份数据', 'success');
     },
     [hydrateMissingManualRepos, token, notify]
@@ -820,6 +1149,16 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     removeRepoFromGallery,
     refreshSingleRepo,
     isRepoInGallery,
+    getCachedRepo,
+    watchRules,
+    radarResults,
+    isScanningRadar,
+    scanningRepoKey,
+    radarUnreadCount,
+    upsertWatchRule,
+    removeWatchRule,
+    markWatchRuleSeen,
+    scanRadar,
     gistId,
     autoSync,
     setAutoSync,

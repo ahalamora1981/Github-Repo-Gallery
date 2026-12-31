@@ -8,6 +8,7 @@ import {
   Leaf,
   Pencil,
   Plus,
+  Radar,
   RefreshCw,
   Settings,
   Sparkles,
@@ -49,6 +50,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     collectionRepos,
     myRepos,
     repoCategories,
+    watchRules,
+    radarUnreadCount,
     deleteCategory,
     syncStatus,
     syncWithGist,
@@ -154,6 +157,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span>发现流行</span>
           </span>
           <span className="text-[11px] text-[var(--ink-muted)]">Trending</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onSelectView('radar', null);
+            onCloseMobile();
+          }}
+          className={navItemClass(activeView === 'radar')}
+        >
+          <span className="flex items-center gap-2.5">
+            <Radar className="w-4 h-4" />
+            <span>更新雷达</span>
+          </span>
+          {radarUnreadCount > 0 ? (
+            <span className="px-1.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--accent)] text-[var(--accent-ink)] leading-none">
+              {radarUnreadCount}
+            </span>
+          ) : watchRules.length > 0 ? (
+            <span className="text-[12px] opacity-75">0</span>
+          ) : (
+            <span className="text-[11px] text-[var(--ink-muted)]">Radar</span>
+          )}
         </button>
       </nav>
 
