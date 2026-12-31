@@ -1,0 +1,419 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Bookmark, FolderGit2, KeyRound, Plus } from 'lucide-react';
+import { AddRepoModal } from './components/AddRepoModal';
+import { CategoryModal } from './components/CategoryModal';
+import { CommandSearch } from './components/CommandSearch';
+import { HeaderBar } from './components/HeaderBar';
+import { RepoCard } from './components/RepoCard';
+import { RepoDetailDrawer } from './components/RepoDetailDrawer';
+import { RepoDetailPanel } from './components/RepoDetailPanel';
+import { SettingsModal } from './components/SettingsModal';
+import { Sidebar } from './components/Sidebar';
+import { ToastBar } from './components/ToastBar';
+import { TrendingView } from './components/TrendingView';
+import { GalleryProvider, useGallery } from './store/useGalleryStore';
+import type { ActiveView, Category, GitHubRepo, SortOption, ViewMode } from './types/github';
+
+function useIsWideScreen(): boolean {
+  const [isWide, setIsWide] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1280px)').matches : true
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const onChange = (e: MediaQueryListEvent) => setIsWide(e.matches);
+    setIsWide(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  return isWide;
+}
+
+const GalleryAppShell: React.FC = () => {
+  const {
+    token,
+    categories,
+    repoCategories,
+    collectionRepos,
+    myRepos,
+    isLoadingData,
+  } = useGallery();
+
+  const isWideScreen = useIsWideScreen();
+
+  const [activeView, setActiveView] = useState<ActiveView>('collections');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [sortBy, setSortBy] = useState<SortOption>('pushed');
+  const [selectedLanguage, setSelectedLanguage] = useState<string>('All');
+  const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'public' | 'private'>('all');
+
+  const [drawerRepo, setDrawerRepo] = useState<GitHubRepo | null>(null);
+  const [splitRepoKey, setSplitRepoKey] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [addRepoOpen, setAddRepoOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Global Ctrl/Cmd + K shortcut
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const handleSelectView = (view: ActiveView, categoryId: string | null = null) => {
+    setActiveView(view);
+    setSelectedCategoryId(categoryId);
+    setSelectedLanguage('All');
+  };
+
+  // Determine active repo list for collections / my-repos
+  const baseRepos = useMemo(() => {
+    if (activeView === 'my-repos') {
+      return myRepos;
+    }
+    if (activeView === 'collections') {
+      if (selectedCategoryId === '__uncategorized__') {
+        return collectionRepos.filter(
+          (r) => (repoCategories[r.full_name.toLowerCase()] ?? []).length === 0
+        );
+      }
+      if (selectedCategoryId) {
+        return collectionRepos.filter((r) =>
+          (repoCategories[r.full_name.toLowerCase()] ?? []).includes(selectedCategoryId)
+        );
+      }
+      return collectionRepos;
+    }
+    return [];
+  }, [activeView, selectedCategoryId, collectionRepos, myRepos, repoCategories]);
+
+  const availableLanguages = useMemo(() => {
+    const counts = new Map<string, number>();
+    baseRepos.forEach((r) => {
+      if (r.language) {
+        counts.set(r.language, (counts.get(r.language) ?? 0) + 1);
+      }
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([lang]) => lang);
+  }, [baseRepos]);
+
+  const displayedRepos = useMemo(() => {
+    let list = [...baseRepos];
+
+    if (activeView === 'my-repos' && visibilityFilter !== 'all') {
+      list = list.filter((r) => (visibilityFilter === 'private' ? r.private : !r.private));
+    }
+
+    if (selectedLanguage !== 'All') {
+      list = list.filter((r) => r.language === selectedLanguage);
+    }
+
+    list.sort((a, b) => {
+      if (sortBy === 'stars') return b.stargazers_count - a.stargazers_count;
+      if (sortBy === 'name') return a.name.localeCompare(b.name);
+      return Date.parse(b.pushed_at || '0') - Date.parse(a.pushed_at || '0');
+    });
+
+    return list;
+  }, [baseRepos, activeView, visibilityFilter, selectedLanguage, sortBy]);
+
+  // Master-Detail split mode activates in List view on wide screens (>= 1280px)
+  const isSplitListActive =
+    viewMode === 'list' &&
+    activeView !== 'trending' &&
+    isWideScreen &&
+    displayedRepos.length > 0 &&
+    !(activeView === 'my-repos' && !token);
+
+  const activeSplitRepo = useMemo(() => {
+    if (!isSplitListActive) return null;
+    if (splitRepoKey) {
+      const found = displayedRepos.find(
+        (r) => r.full_name.toLowerCase() === splitRepoKey.toLowerCase()
+      );
+      if (found) return found;
+    }
+    return displayedRepos[0] ?? null;
+  }, [isSplitListActive, splitRepoKey, displayedRepos]);
+
+  const handleSelectRepoCard = (repo: GitHubRepo) => {
+    if (isSplitListActive) {
+      setSplitRepoKey(repo.full_name.toLowerCase());
+    } else {
+      setDrawerRepo(repo);
+    }
+  };
+
+  const handleSelectRepoFromSearch = (repo: GitHubRepo) => {
+    if (
+      isSplitListActive &&
+      displayedRepos.some((r) => r.full_name.toLowerCase() === repo.full_name.toLowerCase())
+    ) {
+      setSplitRepoKey(repo.full_name.toLowerCase());
+    } else {
+      setDrawerRepo(repo);
+    }
+  };
+
+  // Header Title & Subtitle
+  const { pageTitle, pageSubtitle } = useMemo(() => {
+    if (activeView === 'trending') {
+      return {
+        pageTitle: '发现流行仓库',
+        pageSubtitle: '实时追踪 GitHub 近期上升最快的开源项目，一键收进个人画廊',
+      };
+    }
+    if (activeView === 'my-repos') {
+      return {
+        pageTitle: '我的 GitHub 仓库',
+        pageSubtitle: token
+          ? `共 ${myRepos.length} 个仓库，含公开与私有项目`
+          : '登录 GitHub 账号后即可统一查看你的公开与私有仓库',
+      };
+    }
+    if (selectedCategoryId === '__uncategorized__') {
+      return {
+        pageTitle: '未分类收藏',
+        pageSubtitle: `共 ${displayedRepos.length} 个尚未归类的仓库，点开即可快捷归类`,
+      };
+    }
+    if (selectedCategoryId) {
+      const cat = categories.find((c) => c.id === selectedCategoryId);
+      return {
+        pageTitle: cat?.name ?? '收藏分类',
+        pageSubtitle: `当前分类下共 ${displayedRepos.length} 个仓库`,
+      };
+    }
+    return {
+      pageTitle: '全部收藏',
+      pageSubtitle: token
+        ? `共 ${displayedRepos.length} 个收藏仓库，已与你的 GitHub 账号同步`
+        : `已为你预置 ${displayedRepos.length} 个精选开源示例，点击即可实时浏览 README 与动态`,
+    };
+  }, [activeView, selectedCategoryId, categories, displayedRepos.length, myRepos.length, token]);
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+      <Sidebar
+        activeView={activeView}
+        selectedCategoryId={selectedCategoryId}
+        onSelectView={handleSelectView}
+        onCreateCategory={() => {
+          setEditingCategory(null);
+          setCategoryModalOpen(true);
+        }}
+        onEditCategory={(cat) => {
+          setEditingCategory(cat);
+          setCategoryModalOpen(true);
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+      />
+
+      <main className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        <HeaderBar
+          title={pageTitle}
+          subtitle={pageSubtitle}
+          activeView={activeView}
+          viewMode={viewMode}
+          onChangeViewMode={(mode) => {
+            setViewMode(mode);
+            if (mode === 'list') {
+              setDrawerRepo(null);
+            }
+          }}
+          sortBy={sortBy}
+          onChangeSort={setSortBy}
+          languages={availableLanguages}
+          selectedLanguage={selectedLanguage}
+          onChangeLanguage={setSelectedLanguage}
+          visibilityFilter={visibilityFilter}
+          onChangeVisibilityFilter={setVisibilityFilter}
+          onOpenSearch={() => setSearchOpen(true)}
+          onOpenAddRepo={() => setAddRepoOpen(true)}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        />
+
+        {isSplitListActive && activeSplitRepo ? (
+          /* Master-Detail Split Layout for Wide-Screen List View */
+          <div className="flex-1 flex min-h-0 overflow-hidden">
+            <div className="w-[410px] 2xl:w-[460px] shrink-0 h-full overflow-y-auto px-4 py-4 space-y-2 border-r border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+              {displayedRepos.map((repo) => {
+                const isSelected =
+                  repo.full_name.toLowerCase() === activeSplitRepo.full_name.toLowerCase();
+                return (
+                  <RepoCard
+                    key={repo.full_name}
+                    repo={repo}
+                    viewMode="list"
+                    compactSplit
+                    isActive={isSelected}
+                    categories={categories}
+                    assignedCategoryIds={repoCategories[repo.full_name.toLowerCase()] ?? []}
+                    onSelect={handleSelectRepoCard}
+                    showVisibility={activeView === 'my-repos'}
+                  />
+                );
+              })}
+            </div>
+
+            <div className="flex-1 min-w-0 h-full overflow-hidden">
+              <RepoDetailPanel
+                repo={activeSplitRepo}
+                mode="split"
+                onOpenSettings={() => setSettingsOpen(true)}
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto px-4 sm:px-7 py-6">
+            {activeView === 'trending' ? (
+              <TrendingView onSelectRepo={setDrawerRepo} />
+            ) : activeView === 'my-repos' && !token ? (
+              <div className="max-w-md mx-auto mt-14 p-7 rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-center">
+                <div className="w-12 h-12 rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent)] mx-auto flex items-center justify-center">
+                  <FolderGit2 className="w-6 h-6" />
+                </div>
+                <h2 className="mt-4 text-[16px] font-semibold text-[var(--ink-primary)]">
+                  连接你的 GitHub 账号
+                </h2>
+                <p className="mt-2 text-[13px] leading-relaxed text-[var(--ink-secondary)]">
+                  支持 GitHub SSO 一键登录或个人 Token 连接，登录后可统一管理你的公开与私有仓库，并自动开启私有 Gist 跨设备同步。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="mt-5 inline-flex items-center gap-2 h-9 px-4 rounded-[10px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-[13px] font-medium transition-colors cursor-pointer"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  连接 GitHub 账号
+                </button>
+              </div>
+            ) : isLoadingData && displayedRepos.length === 0 ? (
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-[212px] rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 animate-pulse space-y-3"
+                  >
+                    <div className="h-4 w-1/2 rounded bg-[var(--bg-subtle)]" />
+                    <div className="h-3.5 w-full rounded bg-[var(--bg-subtle)]" />
+                    <div className="h-3.5 w-2/3 rounded bg-[var(--bg-subtle)]" />
+                  </div>
+                ))}
+              </div>
+            ) : displayedRepos.length === 0 ? (
+              <div className="max-w-md mx-auto mt-14 p-7 rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-center">
+                <div className="w-12 h-12 rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent)] mx-auto flex items-center justify-center">
+                  <Bookmark className="w-5 h-5" />
+                </div>
+                <h2 className="mt-4 text-[16px] font-semibold text-[var(--ink-primary)]">
+                  这里还没有仓库
+                </h2>
+                <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
+                  你可以直接粘贴 GitHub 链接收藏，或者去「发现流行」挑几个有趣的项目。
+                </p>
+                <div className="mt-5 flex items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setAddRepoOpen(true)}
+                    className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-[13px] font-medium cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    添加仓库
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectView('trending', null)}
+                    className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--accent-soft)] text-[var(--ink-primary)] text-[13px] font-medium cursor-pointer"
+                  >
+                    逛逛流行榜
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div
+                className={
+                  viewMode === 'grid'
+                    ? 'grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4'
+                    : 'max-w-[960px] mx-auto space-y-2.5'
+                }
+              >
+                {displayedRepos.map((repo) => (
+                  <RepoCard
+                    key={repo.full_name}
+                    repo={repo}
+                    viewMode={viewMode}
+                    categories={categories}
+                    assignedCategoryIds={repoCategories[repo.full_name.toLowerCase()] ?? []}
+                    onSelect={handleSelectRepoCard}
+                    showVisibility={activeView === 'my-repos'}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Detail Slide-over Drawer (for Grid view, Trending, and narrow screens) */}
+      <RepoDetailDrawer
+        repo={drawerRepo}
+        onClose={() => setDrawerRepo(null)}
+        onRepoUpdated={setDrawerRepo}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
+      {/* Global Search (Ctrl/Cmd + K) */}
+      <CommandSearch
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelectRepo={handleSelectRepoFromSearch}
+        onSelectCategory={(catId) => handleSelectView('collections', catId)}
+      />
+
+      {/* Add Repo Modal */}
+      <AddRepoModal
+        open={addRepoOpen}
+        defaultCategoryId={selectedCategoryId}
+        onClose={() => setAddRepoOpen(false)}
+      />
+
+      {/* Category Modal */}
+      <CategoryModal
+        open={categoryModalOpen}
+        editingCategory={editingCategory}
+        onClose={() => setCategoryModalOpen(false)}
+      />
+
+      {/* Settings Modal */}
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+
+      {/* Toasts */}
+      <ToastBar />
+    </div>
+  );
+};
+
+export function App() {
+  return (
+    <GalleryProvider>
+      <GalleryAppShell />
+    </GalleryProvider>
+  );
+}
+
+export default App;

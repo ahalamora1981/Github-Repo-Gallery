@@ -1,0 +1,357 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #f4f7f4;
+  --bg-sidebar: #eaf0ea;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #fafcfa;
+  --bg-subtle: #edf3ed;
+  --bg-overlay: rgba(24, 38, 30, 0.28);
+
+  --border-hairline: #dce5dc;
+  --border-strong: #c6d4c8;
+
+  --ink-primary: #1e2d24;
+  --ink-secondary: #556b5e;
+  --ink-muted: #7f9487;
+
+  --accent: #46735b;
+  --accent-hover: #365c48;
+  --accent-soft: #e2eee7;
+  --accent-soft-hover: #d3e5db;
+  --accent-ink: #ffffff;
+
+  --danger: #b85454;
+  --danger-soft: #f8e8e8;
+
+  /* Morandi category tag tokens (Light) */
+  --cat-sage-bg: #e4efe8;
+  --cat-sage-text: #355c47;
+  --cat-sage-border: #c9dfd1;
+
+  --cat-mist-bg: #e3eff2;
+  --cat-mist-text: #335c66;
+  --cat-mist-border: #c7dfe5;
+
+  --cat-oat-bg: #f4ece1;
+  --cat-oat-text: #745331;
+  --cat-oat-border: #e5d5bf;
+
+  --cat-lavender-bg: #ece8f5;
+  --cat-lavender-text: #56497a;
+  --cat-lavender-border: #d7cee8;
+
+  --cat-rose-bg: #f5e7ea;
+  --cat-rose-text: #7d4551;
+  --cat-rose-border: #e8cdd3;
+
+  --cat-moss-bg: #ebf0e1;
+  --cat-moss-text: #4c6332;
+  --cat-moss-border: #d4dfc0;
+
+  --cat-sky-bg: #e4edf6;
+  --cat-sky-text: #34587a;
+  --cat-sky-border: #c8daeb;
+
+  --cat-amber-bg: #f5eedd;
+  --cat-amber-text: #7a5a20;
+  --cat-amber-border: #e6d7b3;
+
+  --shadow-card: 0 1px 2px rgba(30, 45, 36, 0.04);
+  --shadow-card-hover: 0 8px 24px -10px rgba(35, 62, 47, 0.14);
+  --shadow-drawer: -12px 0 36px -12px rgba(20, 36, 27, 0.16);
+  --shadow-modal: 0 24px 56px -16px rgba(20, 36, 27, 0.22);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #131916;
+  --bg-sidebar: #18201c;
+  --bg-surface: #1d2722;
+  --bg-surface-hover: #222e28;
+  --bg-subtle: #232f29;
+  --bg-overlay: rgba(5, 10, 7, 0.62);
+
+  --border-hairline: #293830;
+  --border-strong: #394d42;
+
+  --ink-primary: #e6efe9;
+  --ink-secondary: #98aea1;
+  --ink-muted: #6f8578;
+
+  --accent: #7ab093;
+  --accent-hover: #90c4a8;
+  --accent-soft: #22352c;
+  --accent-soft-hover: #2a4337;
+  --accent-ink: #102018;
+
+  --danger: #df7b7b;
+  --danger-soft: #3a2325;
+
+  /* Morandi category tag tokens (Dark) */
+  --cat-sage-bg: #1e3328;
+  --cat-sage-text: #9bd0b3;
+  --cat-sage-border: #2e4d3d;
+
+  --cat-mist-bg: #1c2f36;
+  --cat-mist-text: #94cad6;
+  --cat-mist-border: #2a4650;
+
+  --cat-oat-bg: #33291f;
+  --cat-oat-text: #dbba93;
+  --cat-oat-border: #4c3d2d;
+
+  --cat-lavender-bg: #292438;
+  --cat-lavender-text: #c2b6e3;
+  --cat-lavender-border: #3d3654;
+
+  --cat-rose-bg: #362227;
+  --cat-rose-text: #e0aab5;
+  --cat-rose-border: #52333b;
+
+  --cat-moss-bg: #26301d;
+  --cat-moss-text: #b7cf97;
+  --cat-moss-border: #39492b;
+
+  --cat-sky-bg: #1e2c3a;
+  --cat-sky-text: #9dc2e6;
+  --cat-sky-border: #2c4157;
+
+  --cat-amber-bg: #332b1c;
+  --cat-amber-text: #e0c387;
+  --cat-amber-border: #4d4029;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.2);
+  --shadow-card-hover: 0 12px 28px -12px rgba(0, 0, 0, 0.45);
+  --shadow-drawer: -12px 0 40px -10px rgba(0, 0, 0, 0.52);
+  --shadow-modal: 0 24px 56px -16px rgba(0, 0, 0, 0.65);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: "Plus Jakarta Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-mono-code {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Subtle organic scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
+
+/* Focus visibility */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.no-focus-ring:focus-visible {
+  outline: none;
+}
+
+/* Drawer & modal entrance */
+@keyframes slideInRight {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes fadeInScale {
+  from {
+    transform: scale(0.97) translateY(4px);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-drawer-in {
+  animation: slideInRight 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-modal-in {
+  animation: fadeInScale 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Clean botanical-journal Markdown styling for README & Release notes */
+.readme-prose {
+  color: var(--ink-primary);
+  font-size: 14.5px;
+  line-height: 1.75;
+  word-wrap: break-word;
+}
+
+.readme-prose h1,
+.readme-prose h2,
+.readme-prose h3,
+.readme-prose h4 {
+  color: var(--ink-primary);
+  font-weight: 600;
+  line-height: 1.35;
+  margin-top: 1.6em;
+  margin-bottom: 0.65em;
+}
+
+.readme-prose h1 {
+  font-size: 1.55rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.readme-prose h2 {
+  font-size: 1.25rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.readme-prose h3 {
+  font-size: 1.08rem;
+}
+
+.readme-prose p {
+  margin: 0.8em 0;
+}
+
+.readme-prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: rgba(70, 115, 91, 0.35);
+}
+
+.readme-prose a:hover {
+  color: var(--accent-hover);
+  text-decoration-color: currentColor;
+}
+
+.readme-prose ul,
+.readme-prose ol {
+  padding-left: 1.5em;
+  margin: 0.75em 0;
+}
+
+.readme-prose ul {
+  list-style-type: disc;
+}
+
+.readme-prose ol {
+  list-style-type: decimal;
+}
+
+.readme-prose li {
+  margin: 0.35em 0;
+}
+
+.readme-prose blockquote {
+  margin: 1em 0;
+  padding: 0.55em 1em;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-subtle);
+  border-radius: 0 10px 10px 0;
+  color: var(--ink-secondary);
+}
+
+.readme-prose code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.85em;
+  background: var(--bg-subtle);
+  padding: 0.16em 0.42em;
+  border-radius: 6px;
+}
+
+.readme-prose pre {
+  margin: 1em 0;
+  padding: 1rem 1.15rem;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  overflow-x: auto;
+  line-height: 1.55;
+}
+
+.readme-prose pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 13px;
+}
+
+.readme-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+
+.readme-prose p > a > img,
+.readme-prose p > img[src*="shields.io"],
+.readme-prose p > img[src*="badge"] {
+  display: inline-block;
+  border-radius: 4px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.readme-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1em 0;
+  font-size: 13.5px;
+  display: block;
+  overflow-x: auto;
+}
+
+.readme-prose th,
+.readme-prose td {
+  border: 1px solid var(--border-hairline);
+  padding: 0.55rem 0.75rem;
+  text-align: left;
+}
+
+.readme-prose th {
+  background: var(--bg-subtle);
+  font-weight: 600;
+}
+
+.readme-prose hr {
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  margin: 1.5rem 0;
+}

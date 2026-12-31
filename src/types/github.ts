@@ -1,0 +1,109 @@
+export interface GitHubOwner {
+  login: string;
+  avatar_url: string;
+  html_url: string;
+}
+
+export interface GitHubRepo {
+  id: number;
+  full_name: string;
+  name: string;
+  owner: GitHubOwner;
+  html_url: string;
+  description: string | null;
+  language: string | null;
+  stargazers_count: number;
+  forks_count: number;
+  open_issues_count: number;
+  topics?: string[];
+  private: boolean;
+  archived: boolean;
+  fork: boolean;
+  default_branch: string;
+  homepage: string | null;
+  pushed_at: string;
+  updated_at: string;
+  created_at: string;
+  clone_url: string;
+  license?: {
+    spdx_id: string;
+    name: string;
+  } | null;
+}
+
+export interface GitHubUser {
+  login: string;
+  name: string | null;
+  avatar_url: string;
+  html_url: string;
+  public_repos: number;
+  total_private_repos?: number;
+}
+
+export interface GitHubRelease {
+  id: number;
+  tag_name: string;
+  name: string | null;
+  body: string | null;
+  html_url: string;
+  published_at: string;
+  prerelease: boolean;
+  draft: boolean;
+}
+
+export interface GitHubCommit {
+  sha: string;
+  html_url: string;
+  commit: {
+    message: string;
+    author: {
+      name: string;
+      date: string;
+    };
+  };
+  author?: {
+    login: string;
+    avatar_url: string;
+  } | null;
+}
+
+export type CategoryColor =
+  | 'sage'
+  | 'mist'
+  | 'oat'
+  | 'lavender'
+  | 'rose'
+  | 'moss'
+  | 'sky'
+  | 'amber';
+
+export interface Category {
+  id: string;
+  name: string;
+  color: CategoryColor;
+  createdAt: string;
+}
+
+export interface GallerySyncPayload {
+  version: 1;
+  updatedAt: string;
+  categories: Category[];
+  /** key: lowercase "owner/repo", value: list of category IDs */
+  repoCategories: Record<string, string[]>;
+  /** lowercase "owner/repo" explicitly saved in Gallery */
+  manualRepos: string[];
+  /** lowercase "owner/repo" hidden/removed from Starred view */
+  hiddenRepos?: string[];
+}
+
+export interface RateLimitInfo {
+  remaining: number;
+  limit: number;
+  resetAt: number;
+}
+
+export type TrendingPeriod = 'daily' | 'weekly' | 'monthly';
+export type ActiveView = 'collections' | 'my-repos' | 'trending';
+export type SortOption = 'pushed' | 'stars' | 'name';
+export type ViewMode = 'grid' | 'list';
+export type ThemeMode = 'light' | 'dark';

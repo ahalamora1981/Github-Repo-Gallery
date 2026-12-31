@@ -1,0 +1,309 @@
+import type {
+  GitHubCommit,
+  GitHubRelease,
+  GitHubRepo,
+  GitHubUser,
+  RateLimitInfo,
+  TrendingPeriod,
+} from '../types/github';
+
+const API_BASE = 'https://api.github.com';
+
+let latestRateLimit: RateLimitInfo | null = null;
+const rateLimitListeners = new Set<(info: RateLimitInfo) => void>();
+
+export function getLatestRateLimit(): RateLimitInfo | null {
+  return latestRateLimit;
+}
+
+export function subscribeRateLimit(listener: (info: RateLimitInfo) => void): () => void {
+  rateLimitListeners.add(listener);
+  return () => {
+    rateLimitListeners.delete(listener);
+  };
+}
+
+export class GitHubApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'GitHubApiError';
+    this.status = status;
+  }
+}
+
+function buildHeaders(token?: string, extra?: Record<string, string>): HeadersInit {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    ...extra,
+  };
+  if (token?.trim()) {
+    headers.Authorization = `Bearer ${token.trim()}`;
+  }
+  return headers;
+}
+
+async function requestJson<T>(
+  path: string,
+  token?: string,
+  init?: RequestInit
+): Promise<{ data: T; response: Response }> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      ...buildHeaders(token),
+      ...(init?.headers as Record<string, string> | undefined),
+    },
+  });
+
+  const remaining = response.headers.get('X-RateLimit-Remaining');
+  const limit = response.headers.get('X-RateLimit-Limit');
+  const reset = response.headers.get('X-RateLimit-Reset');
+  if (remaining !== null && limit !== null && reset !== null) {
+    latestRateLimit = {
+      remaining: Number(remaining),
+      limit: Number(limit),
+      resetAt: Number(reset) * 1000,
+    };
+    rateLimitListeners.forEach((fn) => fn(latestRateLimit!));
+  }
+
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const errJson = (await response.json()) as { message?: string };
+      detail = errJson.message ?? '';
+    } catch {
+      // ignore non-json error bodies
+    }
+
+    if (response.status === 401) {
+      throw new GitHubApiError('GitHub Token 无效或已过期，请在设置中重新配置。', 401);
+    }
+    if (response.status === 403 && remaining === '0') {
+      throw new GitHubApiError(
+        'GitHub API 请求次数已达上限。配置个人 Token 可将额度提升至 5,000 次/小时。',
+        403
+      );
+    }
+    if (response.status === 404) {
+      throw new GitHubApiError('未找到该仓库或当前 Token 没有访问权限。', 404);
+    }
+    throw new GitHubApiError(detail || `GitHub 请求失败 (${response.status})`, response.status);
+  }
+
+  if (response.status === 204) {
+    return { data: undefined as T, response };
+  }
+
+  const data = (await response.json()) as T;
+  return { data, response };
+}
+
+export async function fetchCurrentUser(token: string): Promise<GitHubUser> {
+  const { data } = await requestJson<GitHubUser>('/user', token);
+  return data;
+}
+
+export async function fetchMyRepos(token: string): Promise<GitHubRepo[]> {
+  const results: GitHubRepo[] = [];
+  for (let page = 1; page <= 2; page += 1) {
+    const { data } = await requestJson<GitHubRepo[]>(
+      `/user/repos?affiliation=owner,collaborator&sort=pushed&direction=desc&per_page=100&page=${page}`,
+      token
+    );
+    results.push(...data);
+    if (data.length < 100) break;
+  }
+  return results;
+}
+
+export async function fetchStarredRepos(token: string): Promise<GitHubRepo[]> {
+  const results: GitHubRepo[] = [];
+  for (let page = 1; page <= 2; page += 1) {
+    const { data } = await requestJson<GitHubRepo[]>(
+      `/user/starred?sort=created&direction=desc&per_page=100&page=${page}`,
+      token
+    );
+    results.push(...data);
+    if (data.length < 100) break;
+  }
+  return results;
+}
+
+export async function fetchRepoByFullName(fullName: string, token?: string): Promise<GitHubRepo> {
+  const { data } = await requestJson<GitHubRepo>(`/repos/${fullName}`, token);
+  return data;
+}
+
+export async function starRepo(fullName: string, token: string): Promise<void> {
+  await requestJson<void>(`/user/starred/${fullName}`, token, { method: 'PUT' });
+}
+
+export async function unstarRepo(fullName: string, token: string): Promise<void> {
+  await requestJson<void>(`/user/starred/${fullName}`, token, { method: 'DELETE' });
+}
+
+function getDateDaysAgo(baseTimeMs: number, days: number): string {
+  const target = new Date(baseTimeMs - days * 24 * 60 * 60 * 1000);
+  return target.toISOString().slice(0, 10);
+}
+
+interface SearchReposResponse {
+  total_count: number;
+  items: GitHubRepo[];
+}
+
+export async function fetchTrendingRepos(
+  period: TrendingPeriod,
+  language: string,
+  token?: string
+): Promise<{ items: GitHubRepo[]; fallbackUsed: boolean }> {
+  const daysMap: Record<TrendingPeriod, number> = {
+    daily: 3,
+    weekly: 7,
+    monthly: 30,
+  };
+  const langClause = language && language !== 'All' ? ` language:"${language}"` : '';
+  const days = daysMap[period];
+
+  const primaryDate = getDateDaysAgo(Date.now(), days);
+  const primaryQuery = `created:>=${primaryDate}${langClause}`;
+  const { data, response } = await requestJson<SearchReposResponse>(
+    `/search/repositories?q=${encodeURIComponent(primaryQuery)}&sort=stars&order=desc&per_page=30`,
+    token
+  );
+
+  if (data.items.length >= 6) {
+    return { items: data.items, fallbackUsed: false };
+  }
+
+  // Fallback using GitHub server Date header (guards against local clock drift or niche languages)
+  const serverDateHeader = response.headers.get('Date');
+  const serverMs = serverDateHeader ? Date.parse(serverDateHeader) : Date.now();
+  if (!Number.isNaN(serverMs)) {
+    const serverCutoff = getDateDaysAgo(serverMs, days);
+    if (serverCutoff !== primaryDate) {
+      const serverQuery = `created:>=${serverCutoff}${langClause}`;
+      const { data: serverData } = await requestJson<SearchReposResponse>(
+        `/search/repositories?q=${encodeURIComponent(serverQuery)}&sort=stars&order=desc&per_page=30`,
+        token
+      );
+      if (serverData.items.length >= 6) {
+        return { items: serverData.items, fallbackUsed: false };
+      }
+    }
+  }
+
+  // Broad fallback: recently active popular repositories
+  const broadQuery = `stars:>300${langClause}`;
+  const { data: broadData } = await requestJson<SearchReposResponse>(
+    `/search/repositories?q=${encodeURIComponent(broadQuery)}&sort=updated&order=desc&per_page=30`,
+    token
+  );
+  return { items: broadData.items, fallbackUsed: true };
+}
+
+function decodeBase64Utf8(base64: string): string {
+  const cleaned = base64.replace(/\s/g, '');
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+export interface ReadmeResult {
+  markdown: string;
+  path: string;
+  rawDirUrl: string;
+  blobDirUrl: string;
+}
+
+async function fetchRawReadmeFallback(
+  owner: string,
+  repo: string,
+  defaultBranch: string
+): Promise<ReadmeResult | null> {
+  const branches = Array.from(new Set([defaultBranch || 'main', 'main', 'master']));
+  const filenames = ['README.md', 'readme.md', 'README.MD'];
+
+  for (const branch of branches) {
+    for (const filename of filenames) {
+      const rawDirUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/`;
+      try {
+        const res = await fetch(`${rawDirUrl}${filename}`);
+        if (res.ok) {
+          const markdown = await res.text();
+          return {
+            markdown,
+            path: filename,
+            rawDirUrl,
+            blobDirUrl: `https://github.com/${owner}/${repo}/blob/${branch}/`,
+          };
+        }
+      } catch {
+        // continue trying next candidate
+      }
+    }
+  }
+  return null;
+}
+
+export async function fetchRepoReadme(
+  owner: string,
+  repo: string,
+  defaultBranch: string,
+  token?: string
+): Promise<ReadmeResult | null> {
+  try {
+    const { data } = await requestJson<{ content: string; path: string; encoding: string }>(
+      `/repos/${owner}/${repo}/readme`,
+      token
+    );
+    const markdown = data.encoding === 'base64' ? decodeBase64Utf8(data.content) : data.content;
+    const dir = data.path.includes('/') ? data.path.slice(0, data.path.lastIndexOf('/') + 1) : '';
+    return {
+      markdown,
+      path: data.path,
+      rawDirUrl: `https://raw.githubusercontent.com/${owner}/${repo}/${defaultBranch}/${dir}`,
+      blobDirUrl: `https://github.com/${owner}/${repo}/blob/${defaultBranch}/${dir}`,
+    };
+  } catch (error) {
+    if (error instanceof GitHubApiError && error.status === 404) {
+      return null;
+    }
+    // Fallback to raw.githubusercontent.com for public repos when API rate limit is hit
+    const rawFallback = await fetchRawReadmeFallback(owner, repo, defaultBranch);
+    if (rawFallback) {
+      return rawFallback;
+    }
+    throw error;
+  }
+}
+
+export async function fetchRepoReleases(
+  owner: string,
+  repo: string,
+  token?: string
+): Promise<GitHubRelease[]> {
+  const { data } = await requestJson<GitHubRelease[]>(
+    `/repos/${owner}/${repo}/releases?per_page=8`,
+    token
+  );
+  return data.filter((r) => !r.draft);
+}
+
+export async function fetchRepoCommits(
+  owner: string,
+  repo: string,
+  token?: string
+): Promise<GitHubCommit[]> {
+  const { data } = await requestJson<GitHubCommit[]>(
+    `/repos/${owner}/${repo}/commits?per_page=15`,
+    token
+  );
+  return data;
+}
