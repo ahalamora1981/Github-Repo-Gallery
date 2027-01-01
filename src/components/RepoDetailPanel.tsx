@@ -336,7 +336,7 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
             title="在右侧弹出独立小窗实时浏览真实 GitHub 页面，且复用同一窗口"
           >
             <PanelRightOpen className="w-3.5 h-3.5" />
-            伴随小窗打开
+            小窗打开
           </button>
 
           <button
@@ -346,7 +346,7 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
             title="复制仓库 GitHub 链接"
           >
             {copiedUrl ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
-            {copiedUrl ? '已复制' : '复制仓库链接'}
+            {copiedUrl ? '已复制' : '复制链接'}
           </button>
 
           {onOpenWatchRule && (
