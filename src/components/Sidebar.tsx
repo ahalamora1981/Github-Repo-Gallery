@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Settings,
   Sparkles,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -48,6 +49,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     token,
     categories,
     collectionRepos,
+    favoriteRepos,
     myRepos,
     repoCategories,
     watchRules,
@@ -121,6 +123,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span>全部收藏</span>
           </span>
           <span className="text-[12px] opacity-75">{collectionRepos.length}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onSelectView('favorites', null);
+            onCloseMobile();
+          }}
+          className={navItemClass(activeView === 'favorites')}
+        >
+          <span className="flex items-center gap-2.5">
+            <Star
+              className={`w-4 h-4 ${
+                activeView === 'favorites' ? 'fill-amber-400 text-amber-500' : ''
+              }`}
+            />
+            <span>我的星标</span>
+          </span>
+          <span className="text-[12px] opacity-75">{favoriteRepos.length}</span>
         </button>
 
         <button

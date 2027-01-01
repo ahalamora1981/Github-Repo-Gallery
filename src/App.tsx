@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Bookmark, FolderGit2, KeyRound, Plus, Sparkles } from 'lucide-react';
+import { Bookmark, FolderGit2, KeyRound, Plus, Sparkles, Star } from 'lucide-react';
 import { AddRepoModal } from './components/AddRepoModal';
 import { AutoClassifyModal } from './components/AutoClassifyModal';
 import { CategoryModal } from './components/CategoryModal';
@@ -39,6 +39,9 @@ const GalleryAppShell: React.FC = () => {
     categories,
     repoCategories,
     collectionRepos,
+    favoriteRepos,
+    favoriteRepoSet,
+    toggleFavoriteRepo,
     myRepos,
     watchRules,
     isLoadingData,
@@ -83,8 +86,11 @@ const GalleryAppShell: React.FC = () => {
     setSelectedLanguage('All');
   };
 
-  // Determine active repo list for collections / my-repos
+  // Determine active repo list for collections / favorites / my-repos
   const baseRepos = useMemo(() => {
+    if (activeView === 'favorites') {
+      return favoriteRepos;
+    }
     if (activeView === 'my-repos') {
       return myRepos;
     }
@@ -102,7 +108,7 @@ const GalleryAppShell: React.FC = () => {
       return collectionRepos;
     }
     return [];
-  }, [activeView, selectedCategoryId, collectionRepos, myRepos, repoCategories]);
+  }, [activeView, selectedCategoryId, collectionRepos, favoriteRepos, myRepos, repoCategories]);
 
   const availableLanguages = useMemo(() => {
     const counts = new Map<string, number>();
@@ -197,6 +203,15 @@ const GalleryAppShell: React.FC = () => {
         pageSubtitle: '实时追踪 GitHub 近期上升最快的开源项目，一键收进个人画廊',
       };
     }
+    if (activeView === 'favorites') {
+      return {
+        pageTitle: '我的星标',
+        pageSubtitle:
+          favoriteRepos.length > 0
+            ? `共 ${displayedRepos.length} 个应用内重点星标仓库，跨设备自动同步`
+            : '点击任意仓库卡片或详情页右上角的星星，即可将重点仓库收进这里',
+      };
+    }
     if (activeView === 'my-repos') {
       return {
         pageTitle: '我的 GitHub 仓库',
@@ -224,7 +239,16 @@ const GalleryAppShell: React.FC = () => {
         ? `共 ${displayedRepos.length} 个收藏仓库，已与你的 GitHub 账号同步`
         : `已为你预置 ${displayedRepos.length} 个精选开源示例，点击即可实时浏览 README 与动态`,
     };
-  }, [activeView, selectedCategoryId, categories, displayedRepos.length, myRepos.length, watchRules.length, token]);
+  }, [
+    activeView,
+    selectedCategoryId,
+    categories,
+    displayedRepos.length,
+    favoriteRepos.length,
+    myRepos.length,
+    watchRules.length,
+    token,
+  ]);
 
   return (
     <div className="flex h-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
@@ -286,6 +310,8 @@ const GalleryAppShell: React.FC = () => {
                       viewMode="list"
                       compactSplit
                       isActive={isSelected}
+                      isFavorite={favoriteRepoSet.has(repo.full_name.toLowerCase())}
+                      onToggleFavorite={toggleFavoriteRepo}
                       categories={categories}
                       assignedCategoryIds={repoCategories[repo.full_name.toLowerCase()] ?? []}
                       onSelect={handleSelectRepoCard}
@@ -348,34 +374,64 @@ const GalleryAppShell: React.FC = () => {
                 ))}
               </div>
             ) : displayedRepos.length === 0 ? (
-              <div className="max-w-md mx-auto mt-14 p-7 rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-center">
-                <div className="w-12 h-12 rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent)] mx-auto flex items-center justify-center">
-                  <Bookmark className="w-5 h-5" />
+              activeView === 'favorites' && favoriteRepos.length === 0 ? (
+                <div className="max-w-md mx-auto mt-14 p-7 rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-center">
+                  <div className="w-12 h-12 rounded-[14px] bg-amber-500/12 text-amber-500 mx-auto flex items-center justify-center">
+                    <Star className="w-5 h-5 fill-amber-400" />
+                  </div>
+                  <h2 className="mt-4 text-[16px] font-semibold text-[var(--ink-primary)]">
+                    还没有星标仓库
+                  </h2>
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--ink-secondary)]">
+                    点击任意仓库卡片右上角或详情页右上角的星星，就能把最常用、最值得重点关注的仓库集中到这里。
+                  </p>
+                  <div className="mt-5 flex items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectView('collections', null)}
+                      className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-[13px] font-medium cursor-pointer"
+                    >
+                      去全部收藏看看
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectView('trending', null)}
+                      className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--accent-soft)] text-[var(--ink-primary)] text-[13px] font-medium cursor-pointer"
+                    >
+                      逛逛流行榜
+                    </button>
+                  </div>
                 </div>
-                <h2 className="mt-4 text-[16px] font-semibold text-[var(--ink-primary)]">
-                  这里还没有仓库
-                </h2>
-                <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
-                  你可以直接粘贴 GitHub 链接收藏，或者去「发现流行」挑几个有趣的项目。
-                </p>
-                <div className="mt-5 flex items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setAddRepoOpen(true)}
-                    className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-[13px] font-medium cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    添加仓库
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectView('trending', null)}
-                    className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--accent-soft)] text-[var(--ink-primary)] text-[13px] font-medium cursor-pointer"
-                  >
-                    逛逛流行榜
-                  </button>
+              ) : (
+                <div className="max-w-md mx-auto mt-14 p-7 rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-center">
+                  <div className="w-12 h-12 rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent)] mx-auto flex items-center justify-center">
+                    <Bookmark className="w-5 h-5" />
+                  </div>
+                  <h2 className="mt-4 text-[16px] font-semibold text-[var(--ink-primary)]">
+                    这里还没有仓库
+                  </h2>
+                  <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
+                    你可以直接粘贴 GitHub 链接收藏，或者去「发现流行」挑几个有趣的项目。
+                  </p>
+                  <div className="mt-5 flex items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setAddRepoOpen(true)}
+                      className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-[13px] font-medium cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      添加仓库
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectView('trending', null)}
+                      className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--accent-soft)] text-[var(--ink-primary)] text-[13px] font-medium cursor-pointer"
+                    >
+                      逛逛流行榜
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )
             ) : (
               <>
                 {activeView === 'collections' &&
@@ -414,6 +470,8 @@ const GalleryAppShell: React.FC = () => {
                       key={repo.full_name}
                       repo={repo}
                       viewMode={viewMode}
+                      isFavorite={favoriteRepoSet.has(repo.full_name.toLowerCase())}
+                      onToggleFavorite={toggleFavoriteRepo}
                       categories={categories}
                       assignedCategoryIds={repoCategories[repo.full_name.toLowerCase()] ?? []}
                       onSelect={handleSelectRepoCard}

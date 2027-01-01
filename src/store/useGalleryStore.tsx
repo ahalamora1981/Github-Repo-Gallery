@@ -66,6 +66,9 @@ interface GalleryContextValue {
   categories: Category[];
   repoCategories: Record<string, string[]>;
   collectionRepos: GitHubRepo[];
+  favoriteRepos: GitHubRepo[];
+  favoriteRepoSet: Set<string>;
+  toggleFavoriteRepo: (repo: GitHubRepo) => void;
   myRepos: GitHubRepo[];
   starredSet: Set<string>;
   isLoadingData: boolean;
@@ -132,6 +135,7 @@ function loadInitialPayload(): GallerySyncPayload {
           manualRepos: parsed.manualRepos ?? [],
           hiddenRepos: parsed.hiddenRepos ?? [],
           watchRules: Array.isArray(parsed.watchRules) ? parsed.watchRules : [],
+          favoriteRepos: Array.isArray(parsed.favoriteRepos) ? parsed.favoriteRepos : [],
         };
       }
     }
@@ -147,6 +151,7 @@ function loadInitialPayload(): GallerySyncPayload {
     manualRepos: STARTER_MANUAL_REPOS,
     hiddenRepos: [],
     watchRules: [],
+    favoriteRepos: [],
   };
 }
 
@@ -336,6 +341,9 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
               setPayload({
                 ...remote.payload,
                 watchRules: Array.isArray(remote.payload.watchRules) ? remote.payload.watchRules : [],
+                favoriteRepos: Array.isArray(remote.payload.favoriteRepos)
+                  ? remote.payload.favoriteRepos
+                  : [],
               });
               dirtyRef.current = false;
               const nowIso = new Date().toISOString();
@@ -344,8 +352,11 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
               setSyncStatus('synced');
               setSyncError(null);
               const watchKeys = (remote.payload.watchRules ?? []).map((w) => w.repoFullName);
+              const favKeys = Array.isArray(remote.payload.favoriteRepos)
+                ? remote.payload.favoriteRepos
+                : [];
               await hydrateMissingManualRepos(
-                Array.from(new Set([...(remote.payload.manualRepos ?? []), ...watchKeys])),
+                Array.from(new Set([...(remote.payload.manualRepos ?? []), ...watchKeys, ...favKeys])),
                 activeToken
               );
             } else {
@@ -471,13 +482,26 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
           setGistId(remote.gistId);
           localStorage.setItem(STORAGE_KEYS.gistId, remote.gistId);
-          setPayload(remote.payload);
+          setPayload({
+            ...remote.payload,
+            watchRules: Array.isArray(remote.payload.watchRules) ? remote.payload.watchRules : [],
+            favoriteRepos: Array.isArray(remote.payload.favoriteRepos)
+              ? remote.payload.favoriteRepos
+              : [],
+          });
           dirtyRef.current = false;
           const nowIso = new Date().toISOString();
           setLastSyncedAt(nowIso);
           localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
           setSyncStatus('synced');
-          await hydrateMissingManualRepos(remote.payload.manualRepos ?? [], token);
+          const pullWatchKeys = (remote.payload.watchRules ?? []).map((w) => w.repoFullName);
+          const pullFavKeys = Array.isArray(remote.payload.favoriteRepos)
+            ? remote.payload.favoriteRepos
+            : [];
+          await hydrateMissingManualRepos(
+            Array.from(new Set([...(remote.payload.manualRepos ?? []), ...pullWatchKeys, ...pullFavKeys])),
+            token
+          );
           notify('已从私有 Gist 拉取最新分类配置', 'success');
           return;
         }
@@ -490,12 +514,27 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (remoteTime > localTime) {
               setGistId(remote.gistId);
               localStorage.setItem(STORAGE_KEYS.gistId, remote.gistId);
-              setPayload(remote.payload);
+              setPayload({
+                ...remote.payload,
+                watchRules: Array.isArray(remote.payload.watchRules) ? remote.payload.watchRules : [],
+                favoriteRepos: Array.isArray(remote.payload.favoriteRepos)
+                  ? remote.payload.favoriteRepos
+                  : [],
+              });
               const nowIso = new Date().toISOString();
               setLastSyncedAt(nowIso);
               localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
               setSyncStatus('synced');
-              await hydrateMissingManualRepos(remote.payload.manualRepos ?? [], token);
+              const smartWatchKeys = (remote.payload.watchRules ?? []).map((w) => w.repoFullName);
+              const smartFavKeys = Array.isArray(remote.payload.favoriteRepos)
+                ? remote.payload.favoriteRepos
+                : [];
+              await hydrateMissingManualRepos(
+                Array.from(
+                  new Set([...(remote.payload.manualRepos ?? []), ...smartWatchKeys, ...smartFavKeys])
+                ),
+                token
+              );
               notify('已从私有 Gist 同步最新数据', 'success');
               return;
             }
@@ -889,6 +928,55 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [collectionKeySet]
   );
 
+  const favoriteRepoKeys = useMemo(
+    () => (Array.isArray(payload.favoriteRepos) ? payload.favoriteRepos : []),
+    [payload.favoriteRepos]
+  );
+
+  const favoriteRepoSet = useMemo(() => new Set(favoriteRepoKeys), [favoriteRepoKeys]);
+
+  const favoriteRepos = useMemo(() => {
+    const myRepoMap = new Map<string, GitHubRepo>();
+    myRepos.forEach((r) => myRepoMap.set(r.full_name.toLowerCase(), r));
+    const list: GitHubRepo[] = [];
+    const seen = new Set<string>();
+    favoriteRepoKeys.forEach((k) => {
+      if (seen.has(k)) return;
+      const found = repoCache[k] ?? myRepoMap.get(k);
+      if (found) {
+        seen.add(k);
+        list.push(found);
+      }
+    });
+    return list;
+  }, [favoriteRepoKeys, repoCache, myRepos]);
+
+  const toggleFavoriteRepo = useCallback(
+    (repo: GitHubRepo) => {
+      const key = repo.full_name.toLowerCase();
+      const wasFav = favoriteRepoSet.has(key);
+
+      if (!wasFav) {
+        setRepoCache((prev) => (prev[key] ? prev : { ...prev, [key]: repo }));
+      }
+
+      mutatePayload((prev) => {
+        const current = Array.isArray(prev.favoriteRepos) ? prev.favoriteRepos : [];
+        const exists = current.includes(key);
+        return {
+          ...prev,
+          favoriteRepos: exists ? current.filter((k) => k !== key) : [key, ...current],
+        };
+      });
+
+      notify(
+        wasFav ? `已取消星标 ${repo.full_name}` : `已加入「我的星标」${repo.full_name}`,
+        wasFav ? 'info' : 'success'
+      );
+    },
+    [favoriteRepoSet, mutatePayload, notify]
+  );
+
   const getCachedRepo = useCallback(
     (fullName: string) => repoCache[fullName.toLowerCase()],
     [repoCache]
@@ -1109,12 +1197,14 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         manualRepos: parsed.manualRepos ?? [],
         hiddenRepos: parsed.hiddenRepos ?? [],
         watchRules: Array.isArray(parsed.watchRules) ? parsed.watchRules : [],
+        favoriteRepos: Array.isArray(parsed.favoriteRepos) ? parsed.favoriteRepos : [],
       };
       dirtyRef.current = true;
       setPayload(nextPayload);
       const watchKeys = (nextPayload.watchRules ?? []).map((w) => w.repoFullName);
+      const favKeys = nextPayload.favoriteRepos ?? [];
       await hydrateMissingManualRepos(
-        Array.from(new Set([...nextPayload.manualRepos, ...watchKeys])),
+        Array.from(new Set([...nextPayload.manualRepos, ...watchKeys, ...favKeys])),
         token || undefined
       );
       notify('已导入本地备份数据', 'success');
@@ -1134,6 +1224,9 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     categories: payload.categories,
     repoCategories: payload.repoCategories,
     collectionRepos,
+    favoriteRepos,
+    favoriteRepoSet,
+    toggleFavoriteRepo,
     myRepos,
     starredSet,
     isLoadingData,

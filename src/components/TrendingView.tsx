@@ -56,6 +56,8 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
     categories,
     isRepoInGallery,
     saveTrendingRepo,
+    favoriteRepoSet,
+    toggleFavoriteRepo,
   } = useGallery();
 
   const [source, setSource] = useState<TrendingSource>('official');
@@ -257,6 +259,7 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
           {repos.map((repo) => {
             const key = repo.full_name.toLowerCase();
             const saved = isRepoInGallery(repo.full_name);
+            const isFav = favoriteRepoSet.has(key);
             const pickerOpen = pickerRepoKey === key;
             const visibleTopics = (repo.topics ?? []).slice(0, 3);
 
@@ -272,7 +275,7 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
                     onSelectRepo(repo);
                   }
                 }}
-                className="relative flex flex-col justify-between p-5 rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] transition-all cursor-pointer"
+                className="group relative flex flex-col justify-between p-5 rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] transition-all cursor-pointer"
                 style={{ boxShadow: 'var(--shadow-card)' }}
               >
                 <div>
@@ -294,8 +297,25 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
                       </div>
                     </div>
 
-                    {/* Save / Categorize Button */}
-                    <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                    {/* Star + Save / Categorize Buttons */}
+                    <div
+                      className="relative flex items-center gap-1 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleFavoriteRepo(repo)}
+                        className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                          isFav
+                            ? 'text-amber-500 hover:bg-amber-500/10 opacity-100'
+                            : 'text-[var(--ink-muted)] hover:text-amber-500 hover:bg-[var(--bg-subtle)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                        }`}
+                        title={isFav ? '取消星标' : '加入「我的星标」'}
+                        aria-label={isFav ? '取消星标' : '加入我的星标'}
+                        aria-pressed={isFav}
+                      >
+                        <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-amber-400 text-amber-500' : ''}`} />
+                      </button>
                       {saved ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[12px] font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
                           <BookmarkCheck className="w-3.5 h-3.5" />

@@ -24,7 +24,7 @@ interface CommandSearchProps {
 
 type SearchResultItem =
   | { kind: 'category'; category: Category }
-  | { kind: 'repo'; repo: GitHubRepo; source: '收藏' | '我的仓库' }
+  | { kind: 'repo'; repo: GitHubRepo; source: '星标' | '收藏' | '我的仓库' }
   | { kind: 'github-trigger'; query: string }
   | { kind: 'github-repo'; repo: GitHubRepo; alreadySaved: boolean };
 
@@ -34,7 +34,15 @@ export const CommandSearch: React.FC<CommandSearchProps> = ({
   onSelectRepo,
   onSelectCategory,
 }) => {
-  const { token, categories, collectionRepos, myRepos, isRepoInGallery } = useGallery();
+  const {
+    token,
+    categories,
+    collectionRepos,
+    favoriteRepos,
+    favoriteRepoSet,
+    myRepos,
+    isRepoInGallery,
+  } = useGallery();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [remoteQuery, setRemoteQuery] = useState('');
@@ -123,6 +131,14 @@ export const CommandSearch: React.FC<CommandSearchProps> = ({
       );
     };
 
+    favoriteRepos.forEach((repo) => {
+      const key = repo.full_name.toLowerCase();
+      if (!seen.has(key) && matchRepo(repo)) {
+        seen.add(key);
+        items.push({ kind: 'repo', repo, source: '星标' });
+      }
+    });
+
     collectionRepos.forEach((repo) => {
       const key = repo.full_name.toLowerCase();
       if (!seen.has(key) && matchRepo(repo)) {
@@ -140,7 +156,7 @@ export const CommandSearch: React.FC<CommandSearchProps> = ({
     });
 
     return items.slice(0, 12);
-  }, [trimmedQuery, categories, collectionRepos, myRepos]);
+  }, [trimmedQuery, categories, favoriteRepos, collectionRepos, myRepos]);
 
   const results = useMemo<SearchResultItem[]>(() => {
     const items: SearchResultItem[] = [...localResults];
@@ -151,7 +167,10 @@ export const CommandSearch: React.FC<CommandSearchProps> = ({
       } else if (remoteRepos.length > 0) {
         const localSeen = new Set(
           localResults
-            .filter((i): i is { kind: 'repo'; repo: GitHubRepo; source: '收藏' | '我的仓库' } => i.kind === 'repo')
+            .filter(
+              (i): i is { kind: 'repo'; repo: GitHubRepo; source: '星标' | '收藏' | '我的仓库' } =>
+                i.kind === 'repo'
+            )
             .map((i) => i.repo.full_name.toLowerCase())
         );
         remoteRepos.forEach((repo) => {
@@ -392,7 +411,16 @@ export const CommandSearch: React.FC<CommandSearchProps> = ({
                         <span className="text-[13.5px] font-medium text-[var(--ink-primary)] truncate">
                           {item.repo.full_name}
                         </span>
-                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--ink-muted)] shrink-0">
+                        {favoriteRepoSet.has(item.repo.full_name.toLowerCase()) && (
+                          <Star className="w-3 h-3 fill-amber-400 text-amber-500 shrink-0" />
+                        )}
+                        <span
+                          className={`text-[11px] px-1.5 py-0.5 rounded shrink-0 ${
+                            item.source === '星标'
+                              ? 'bg-amber-500/12 text-amber-500'
+                              : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
+                          }`}
+                        >
                           {item.source}
                         </span>
                       </div>

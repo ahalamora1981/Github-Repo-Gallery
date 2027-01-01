@@ -108,6 +108,8 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
     removeRepoFromGallery,
     refreshSingleRepo,
     starredSet,
+    favoriteRepoSet,
+    toggleFavoriteRepo,
     notify,
   } = useGallery();
 
@@ -202,6 +204,7 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
   const repoKey = liveRepo.full_name.toLowerCase();
   const inGallery = isRepoInGallery(liveRepo.full_name);
   const isStarred = starredSet.has(repoKey);
+  const isFavorite = favoriteRepoSet.has(repoKey);
   const assignedCatIds = repoCategories[repoKey] ?? [];
   const activeWatchRule = watchRules.find((r) => r.repoFullName === repoKey);
 
@@ -253,6 +256,20 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => toggleFavoriteRepo(liveRepo)}
+              className={`p-2 rounded-[10px] border transition-colors cursor-pointer ${
+                isFavorite
+                  ? 'border-amber-400/50 bg-amber-500/10 text-amber-500 hover:bg-amber-500/15'
+                  : 'border-[var(--border-hairline)] text-[var(--ink-secondary)] hover:text-amber-500 hover:bg-[var(--bg-subtle)]'
+              }`}
+              title={isFavorite ? '已加入「我的星标」（点击取消）' : '加入「我的星标」'}
+              aria-label={isFavorite ? '取消星标' : '加入我的星标'}
+              aria-pressed={isFavorite}
+            >
+              <Star className={`w-4 h-4 ${isFavorite ? 'fill-amber-400 text-amber-500' : ''}`} />
+            </button>
             <button
               type="button"
               onClick={handleRefreshMeta}

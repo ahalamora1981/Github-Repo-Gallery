@@ -25,6 +25,8 @@ interface RepoCardProps {
   showVisibility?: boolean;
   isActive?: boolean;
   compactSplit?: boolean;
+  isFavorite?: boolean;
+  onToggleFavorite?: (repo: GitHubRepo) => void;
   actionSlot?: React.ReactNode;
 }
 
@@ -37,6 +39,8 @@ export const RepoCard: React.FC<RepoCardProps> = ({
   showVisibility = false,
   isActive = false,
   compactSplit = false,
+  isFavorite = false,
+  onToggleFavorite,
   actionSlot,
 }) => {
   const assignedCategories = React.useMemo(
@@ -96,9 +100,32 @@ export const RepoCard: React.FC<RepoCardProps> = ({
                 >
                   {repo.owner.login}/{repo.name}
                 </span>
-                <span className="text-[11.5px] text-[var(--ink-muted)] shrink-0">
-                  {formatRelativeTime(repo.pushed_at)}
-                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  {onToggleFavorite && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleFavorite(repo);
+                      }}
+                      className={`p-1 rounded-md transition-all cursor-pointer ${
+                        isFavorite
+                          ? 'text-amber-500 hover:bg-amber-500/10 opacity-100'
+                          : 'text-[var(--ink-muted)] hover:text-amber-500 hover:bg-[var(--bg-subtle)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                      }`}
+                      title={isFavorite ? '取消星标' : '加入「我的星标」'}
+                      aria-label={isFavorite ? '取消星标' : '加入我的星标'}
+                      aria-pressed={isFavorite}
+                    >
+                      <Star
+                        className={`w-3.5 h-3.5 ${isFavorite ? 'fill-amber-400 text-amber-500' : ''}`}
+                      />
+                    </button>
+                  )}
+                  <span className="text-[11.5px] text-[var(--ink-muted)]">
+                    {formatRelativeTime(repo.pushed_at)}
+                  </span>
+                </div>
               </div>
 
               <p className="text-[12px] text-[var(--ink-secondary)] line-clamp-1 mt-0.5">
@@ -234,6 +261,25 @@ export const RepoCard: React.FC<RepoCardProps> = ({
             <Clock className="w-3.5 h-3.5" />
             {formatRelativeTime(repo.pushed_at)}
           </span>
+          {onToggleFavorite && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFavorite(repo);
+              }}
+              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                isFavorite
+                  ? 'text-amber-500 hover:bg-amber-500/10 opacity-100'
+                  : 'text-[var(--ink-muted)] hover:text-amber-500 hover:bg-[var(--bg-subtle)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+              }`}
+              title={isFavorite ? '取消星标' : '加入「我的星标」'}
+              aria-label={isFavorite ? '取消星标' : '加入我的星标'}
+              aria-pressed={isFavorite}
+            >
+              <Star className={`w-3.5 h-3.5 ${isFavorite ? 'fill-amber-400 text-amber-500' : ''}`} />
+            </button>
+          )}
           {actionSlot}
         </div>
       </div>
@@ -291,6 +337,25 @@ export const RepoCard: React.FC<RepoCardProps> = ({
                 {repo.private ? <Lock className="w-3 h-3" /> : <Globe className="w-3 h-3" />}
                 {repo.private ? '私有' : '公开'}
               </span>
+            )}
+            {onToggleFavorite && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleFavorite(repo);
+                }}
+                className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                  isFavorite
+                    ? 'text-amber-500 hover:bg-amber-500/10 opacity-100'
+                    : 'text-[var(--ink-muted)] hover:text-amber-500 hover:bg-[var(--bg-subtle)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                }`}
+                title={isFavorite ? '取消星标' : '加入「我的星标」'}
+                aria-label={isFavorite ? '取消星标' : '加入我的星标'}
+                aria-pressed={isFavorite}
+              >
+                <Star className={`w-3.5 h-3.5 ${isFavorite ? 'fill-amber-400 text-amber-500' : ''}`} />
+              </button>
             )}
             <a
               href={repo.html_url}

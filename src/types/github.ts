@@ -156,6 +156,8 @@ export interface GallerySyncPayload {
   hiddenRepos?: string[];
   /** Watched repositories for Release / PR / Commit keyword radar */
   watchRules?: WatchRule[];
+  /** lowercase "owner/repo" starred/pinned inside the app */
+  favoriteRepos?: string[];
 }
 
 export interface RateLimitInfo {
@@ -166,7 +168,7 @@ export interface RateLimitInfo {
 
 export type TrendingPeriod = 'daily' | 'weekly' | 'monthly';
 export type TrendingSource = 'official' | 'new-repos';
-export type ActiveView = 'collections' | 'my-repos' | 'trending' | 'radar';
+export type ActiveView = 'collections' | 'favorites' | 'my-repos' | 'trending' | 'radar';
 export type SortOption = 'pushed' | 'stars' | 'name';
 export type ViewMode = 'grid' | 'list';
 export type ThemeMode = 'light' | 'dark';
