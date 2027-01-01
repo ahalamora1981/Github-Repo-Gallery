@@ -7,6 +7,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-v4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Node.js](https://img.shields.io/badge/Node.js-22%20(Zero%20Server%20Deps)-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![License](https://img.shields.io/badge/License-Apache%202.0-4A7C59?style=flat-square)](./LICENSE)
 
 > [!TIP]
 > ### 🚀 在线 Demo 体验：[https://github-repo-gallery.cloud.run/](https://github-repo-gallery.cloud.run/)
@@ -208,6 +209,12 @@ docker run -d -p 8080:8080 -e GITHUB_CLIENT_ID=你的_Client_ID github-repo-gall
     └── types/
         └── github.ts              # TypeScript 类型定义
 ```
+
+---
+
+## 开源协议
+
+本项目基于 [Apache License 2.0](./LICENSE) 协议开源。
 
 ---
 
