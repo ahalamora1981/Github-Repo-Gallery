@@ -2,13 +2,19 @@
 
 > 一款「晨雾鼠尾草」极简美学风格的在线 GitHub 仓库画廊、Star 智能整理器、AI 仓库关系图谱与项目更新雷达。
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-github--repo--gallery.cloud.run-4A7C59?style=flat-square&logo=googlecloud&logoColor=white)](https://github-repo-gallery.cloud.run)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-github--repo--gallery.cloud.run-4A7C59?style=flat-square&logo=googlecloud&logoColor=white)](https://github-repo-gallery.cloud.run/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-v4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Node.js](https://img.shields.io/badge/Node.js-22%20(Zero%20Server%20Deps)-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 
-**在线体验**：[https://github-repo-gallery.cloud.run](https://github-repo-gallery.cloud.run)（开箱即用，支持直接登录你自己的 GitHub 账号；所有令牌仅保存在你本地浏览器，分类与雷达规则自动同步到你的 GitHub 私有 Gist。）
+> [!TIP]
+> ### 🚀 在线 Demo 体验：[https://github-repo-gallery.cloud.run/](https://github-repo-gallery.cloud.run/)
+>
+> **无需部署，打开即用**：
+> - **直接预览**：内置 60 个精选开源仓库与交互式仓库关系图谱，访问即可直接体验。
+> - **登录自己的 GitHub 账号**：支持直接在网页端登录你自己的 GitHub 账号，拉取并管理你的全部 Stars、分类、星标、更新雷达与 AI 关系图谱，数据自动同步到你自己的 GitHub 私有 Gist。
+> - **隐私安全**：你的 GitHub Token 与自带大模型 API Key 仅保存在当前浏览器本地，服务端零存储。
 
 ---
 
