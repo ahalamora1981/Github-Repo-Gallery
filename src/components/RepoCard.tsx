@@ -75,14 +75,18 @@ export const RepoCard: React.FC<RepoCardProps> = ({
               onSelect(repo);
             }
           }}
-          className={`group relative px-3.5 py-3 rounded-[13px] border transition-colors cursor-pointer ${
+          className={`group relative overflow-hidden px-3.5 py-3 rounded-[13px] border transition-colors cursor-pointer ${
             isActive
               ? 'bg-[var(--accent-soft)]/75 border-[var(--accent)]/45'
               : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]'
           }`}
         >
           {isActive && (
-            <span className="absolute left-0 top-3 bottom-3 w-[3px] rounded-r-full bg-[var(--accent)]" />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 rounded-[12px]"
+              style={{ boxShadow: 'inset 3px 0 0 0 var(--accent)' }}
+            />
           )}
 
           <div className="flex items-start gap-2.5">
@@ -317,14 +321,14 @@ export const RepoCard: React.FC<RepoCardProps> = ({
           onSelect(repo);
         }
       }}
-      className="group relative flex flex-col justify-between p-5 rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] hover:shadow-[var(--shadow-card-hover)] transition-[border-color,box-shadow] duration-200 cursor-pointer overflow-hidden"
-      style={{ boxShadow: 'var(--shadow-card)' }}
+      className="group relative flex flex-col justify-between p-5 rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-card)] hover:border-[var(--border-strong)] hover:shadow-[var(--shadow-card-hover)] transition-[border-color,box-shadow] duration-200 cursor-pointer overflow-hidden"
     >
-      {/* Subtle botanical category bookmark bar on top edge */}
+      {/* Curved top-edge accent hugging the card's rounded corners */}
       {primaryCatColor && (
         <div
-          className="absolute top-0 left-5 right-5 h-[2.5px] rounded-b-full opacity-75"
-          style={{ backgroundColor: primaryCatColor }}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[15px]"
+          style={{ boxShadow: `inset 0 3px 0 0 ${primaryCatColor}` }}
         />
       )}
 
