@@ -129,6 +129,7 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
   const [rateLimitHint, setRateLimitHint] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const [confirmClearNoteOpen, setConfirmClearNoteOpen] = useState(false);
   const [catMenuOpen, setCatMenuOpen] = useState(false);
   const catMenuRef = useRef<HTMLDivElement>(null);
   const [liveRepo, setLiveRepo] = useState<GitHubRepo>(repo);
@@ -139,6 +140,8 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
     setLiveRepo(repo);
     setActiveTab('readme');
     setCatMenuOpen(false);
+    setConfirmRemoveOpen(false);
+    setConfirmClearNoteOpen(false);
     const saved = repoNotes[repo.full_name.toLowerCase()];
     setNoteDraft(saved?.content ?? '');
     setNoteMode(saved?.content?.trim() ? 'preview' : 'edit');
@@ -172,8 +175,8 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
   }, [catMenuOpen]);
 
   useEffect(() => {
-    onConfirmModalChange?.(confirmRemoveOpen);
-  }, [confirmRemoveOpen, onConfirmModalChange]);
+    onConfirmModalChange?.(confirmRemoveOpen || confirmClearNoteOpen);
+  }, [confirmRemoveOpen, confirmClearNoteOpen, onConfirmModalChange]);
 
   useEffect(() => {
     let cancelled = false;
@@ -564,6 +567,10 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
             const savedContent = savedNote?.content ?? '';
             const isDirty = noteDraft !== savedContent;
             const handleSaveNote = () => {
+              if (!noteDraft.trim() && savedContent.trim()) {
+                setConfirmClearNoteOpen(true);
+                return;
+              }
               saveRepoNote(liveRepo.full_name, noteDraft, liveRepo);
               if (noteDraft.trim()) {
                 setNoteMode('preview');
@@ -608,11 +615,7 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
                     {savedContent.trim() && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setNoteDraft('');
-                          saveRepoNote(liveRepo.full_name, '', liveRepo);
-                          setNoteMode('edit');
-                        }}
+                        onClick={() => setConfirmClearNoteOpen(true)}
                         className="h-8 px-2.5 rounded-[8px] text-[12px] text-[var(--ink-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-colors cursor-pointer"
                       >
                         清空
@@ -860,6 +863,21 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
         onConfirm={() => {
           setConfirmRemoveOpen(false);
           removeRepoFromGallery(liveRepo.full_name, false);
+        }}
+      />
+
+      <ConfirmModal
+        open={confirmClearNoteOpen}
+        title="清空个人备注"
+        description={`确定要清空 ${liveRepo.full_name} 的个人备注吗？清空后将同步删除该条备注内容，且无法撤销。`}
+        confirmText="确认清空"
+        tone="danger"
+        onCancel={() => setConfirmClearNoteOpen(false)}
+        onConfirm={() => {
+          setConfirmClearNoteOpen(false);
+          setNoteDraft('');
+          saveRepoNote(liveRepo.full_name, '', liveRepo);
+          setNoteMode('edit');
         }}
       />
     </div>

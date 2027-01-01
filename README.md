@@ -48,7 +48,7 @@ GitHub 原生页面在日常高频使用中往往有几个痛点：
 
 ### 5. 应用内沉浸预览与个人备注（Repo Detail & Notes）
 - **实时阅读 README / Releases / Commits**：内置 Markdown 与 GFM 渲染，自动修正相对路径图片与链接，未登录状态下自动回退至 `raw.githubusercontent.com` 节省 API 额度。
-- **个人备注（纯 Markdown，无状态标签）**：详情页内置「个人备注」标签页，支持 Markdown 编辑与实时预览（`Ctrl/Cmd + Enter` 快捷保存），用于记录收藏原因、踩坑记录或部署参数；有备注的仓库在卡片与列表展示克制标识并接入 `Ctrl/Cmd + K` 搜索。
+- **个人备注（纯 Markdown，无状态标签）**：详情页内置「个人备注」标签页，支持 Markdown 编辑与实时预览（`Ctrl/Cmd + Enter` 快捷保存），清空备注时提供二次确认弹窗防误删，用于记录收藏原因、踩坑记录或部署参数；有备注的仓库在卡片与列表展示克制标识并接入 `Ctrl/Cmd + K` 搜索。
 - **高频快捷操作栏**：右上角支持一键**星标**与**刷新统计**；主操作栏支持**在 GitHub 打开**、**小窗打开**（右侧复用独立伴随小窗）、**复制链接**、一键**雷达追踪**与紧凑的**归类多选下拉菜单**。
 
 ### 6. 隐私优先与防覆盖私有 Gist 跨设备同步
@@ -162,7 +162,8 @@ docker run -d -p 8080:8080 -e GITHUB_CLIENT_ID=你的_Client_ID github-repo-gall
     │   ├── HeaderBar.tsx          # 视图切换、筛选排序、添加仓库与一键智能分类入口
     │   ├── RepoCard.tsx           # 仓库卡片组件
     │   ├── RepoDetailPanel.tsx    # 详情面板（README / Releases / Commits / 个人备注 / 归类下拉）
-    │   ├── RepoDetailDrawer.tsx   # 右侧抽屉容器
+    │   ├── RepoDetailDrawer.tsx   # 居中详情阅读弹窗容器
+    │   ├── ConfirmModal.tsx       # 统一二次确认弹窗（移出画廊、清空备注、删除分类等）
     │   ├── TrendingView.tsx       # 发现流行（官方趋势 + 新创热榜双模式）
     │   ├── RadarView.tsx          # 更新雷达动态中心
     │   ├── WatchRuleModal.tsx     # 雷达追踪规则、关键词、降噪过滤与扫描策略弹窗
