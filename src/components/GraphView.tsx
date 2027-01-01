@@ -539,33 +539,86 @@ export const GraphView: React.FC<GraphViewProps> = ({ onSelectRepo, onOpenSettin
       .nodeLabel(() => '')
       .linkLabel(() => '')
       .onRenderFramePre((ctx, globalScale) => {
-        // Subtle morning-mist dot grid background that scales naturally with pan/zoom
+        // Adaptive two-tier engineering grid (major hairlines + intersection crosshairs + minor dots)
+        // Always adapts spacing to zoom level so the grid stays crisp and never disappears on wide views
         const dark = themeDarkRef.current;
-        const step = 42;
-        const w = ctx.canvas.width / window.devicePixelRatio;
-        const h = ctx.canvas.height / window.devicePixelRatio;
+        const dpr = window.devicePixelRatio || 1;
+        const w = ctx.canvas.clientWidth || ctx.canvas.width / dpr;
+        const h = ctx.canvas.clientHeight || ctx.canvas.height / dpr;
+        if (w <= 0 || h <= 0) return;
+
+        let minorStep = 24;
+        while (minorStep * globalScale < 24) minorStep *= 2;
+        while (minorStep * globalScale > 56) minorStep /= 2;
+        const majorEvery = 4;
+        const majorStep = minorStep * majorEvery;
+
         const topLeft = fg.screen2GraphCoords(0, 0);
         const bottomRight = fg.screen2GraphCoords(w, h);
-        const startX = Math.floor(topLeft.x / step) * step;
-        const endX = Math.ceil(bottomRight.x / step) * step;
-        const startY = Math.floor(topLeft.y / step) * step;
-        const endY = Math.ceil(bottomRight.y / step) * step;
 
-        const maxDots = 1600;
-        const countX = Math.max(1, Math.ceil((endX - startX) / step));
-        const countY = Math.max(1, Math.ceil((endY - startY) / step));
-        if (countX * countY > maxDots) return;
+        const startMajorIx = Math.floor(topLeft.x / majorStep);
+        const endMajorIx = Math.ceil(bottomRight.x / majorStep);
+        const startMajorIy = Math.floor(topLeft.y / majorStep);
+        const endMajorIy = Math.ceil(bottomRight.y / majorStep);
 
         ctx.save();
-        ctx.fillStyle = dark ? 'rgba(138, 174, 154, 0.085)' : 'rgba(70, 115, 91, 0.095)';
-        const dotR = Math.max(0.7, Math.min(1.6, 1.15 / Math.sqrt(globalScale)));
-        for (let x = startX; x <= endX; x += step) {
-          for (let y = startY; y <= endY; y += step) {
-            ctx.beginPath();
-            ctx.arc(x, y, dotR, 0, Math.PI * 2);
-            ctx.fill();
+
+        // 1. Major grid hairlines (~96px–220px apart on screen)
+        ctx.beginPath();
+        for (let ix = startMajorIx; ix <= endMajorIx; ix += 1) {
+          const x = ix * majorStep;
+          ctx.moveTo(x, topLeft.y);
+          ctx.lineTo(x, bottomRight.y);
+        }
+        for (let iy = startMajorIy; iy <= endMajorIy; iy += 1) {
+          const y = iy * majorStep;
+          ctx.moveTo(topLeft.x, y);
+          ctx.lineTo(bottomRight.x, y);
+        }
+        ctx.strokeStyle = dark ? 'rgba(138, 184, 158, 0.068)' : 'rgba(70, 115, 91, 0.072)';
+        ctx.lineWidth = 1 / globalScale;
+        ctx.stroke();
+
+        // 2. Minor subdivision dots (skip major intersections where crosshairs live)
+        const startMinorIx = Math.floor(topLeft.x / minorStep);
+        const endMinorIx = Math.ceil(bottomRight.x / minorStep);
+        const startMinorIy = Math.floor(topLeft.y / minorStep);
+        const endMinorIy = Math.ceil(bottomRight.y / minorStep);
+        const dotCount = (endMinorIx - startMinorIx + 1) * (endMinorIy - startMinorIy + 1);
+        if (dotCount <= 6000) {
+          const dotR = 0.9 / globalScale;
+          ctx.beginPath();
+          for (let ix = startMinorIx; ix <= endMinorIx; ix += 1) {
+            const isMajorX = ix % majorEvery === 0;
+            const x = ix * minorStep;
+            for (let iy = startMinorIy; iy <= endMinorIy; iy += 1) {
+              if (isMajorX && iy % majorEvery === 0) continue;
+              const y = iy * minorStep;
+              ctx.moveTo(x + dotR, y);
+              ctx.arc(x, y, dotR, 0, Math.PI * 2);
+            }
+          }
+          ctx.fillStyle = dark ? 'rgba(138, 184, 158, 0.135)' : 'rgba(70, 115, 91, 0.14)';
+          ctx.fill();
+        }
+
+        // 3. Crisp micro-crosshairs (+) at major grid intersections
+        const arm = 3.2 / globalScale;
+        ctx.beginPath();
+        for (let ix = startMajorIx; ix <= endMajorIx; ix += 1) {
+          const x = ix * majorStep;
+          for (let iy = startMajorIy; iy <= endMajorIy; iy += 1) {
+            const y = iy * majorStep;
+            ctx.moveTo(x - arm, y);
+            ctx.lineTo(x + arm, y);
+            ctx.moveTo(x, y - arm);
+            ctx.lineTo(x, y + arm);
           }
         }
+        ctx.strokeStyle = dark ? 'rgba(138, 184, 158, 0.21)' : 'rgba(70, 115, 91, 0.21)';
+        ctx.lineWidth = 1 / globalScale;
+        ctx.stroke();
+
         ctx.restore();
       })
       .nodeCanvasObject((node, ctx, globalScale) => {
@@ -996,7 +1049,13 @@ export const GraphView: React.FC<GraphViewProps> = ({ onSelectRepo, onOpenSettin
 
   return (
     <div className="flex-1 min-h-0 overflow-hidden px-4 sm:px-8 lg:px-10 xl:px-12 py-4 bg-[var(--bg-canvas)]">
-      <div className="relative w-full max-w-[1848px] mx-auto h-full rounded-[16px] border border-[var(--border-hairline)] overflow-hidden bg-[var(--bg-canvas)]">
+      <div
+        className="relative w-full max-w-[1848px] mx-auto h-full rounded-[16px] border border-[var(--border-strong)]/70 overflow-hidden"
+        style={{
+          background: 'var(--bg-graph-stage)',
+          boxShadow: 'var(--shadow-graph-stage)',
+        }}
+      >
         {/* Interactive Canvas */}
         <div ref={containerRef} className="w-full h-full" />
 
