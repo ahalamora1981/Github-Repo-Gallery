@@ -1,10 +1,11 @@
 import type { Category, GitHubRepo } from '../types/github';
 
-export const STARTER_PACK_VERSION = 2;
+export const STARTER_PACK_VERSION = 3;
 
 export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'cat-ai-agent', name: 'AI 与 Agent', color: 'lavender', createdAt: '2026-01-01T00:00:00.000Z' },
   { id: 'cat-llm-infra', name: '大模型与推理', color: 'sky', createdAt: '2026-01-02T00:00:00.000Z' },
+  { id: 'cat-ml', name: '机器学习', color: 'coral', createdAt: '2026-01-02T12:00:00.000Z' },
   { id: 'cat-multimodal', name: '多模态与语音视觉', color: 'rose', createdAt: '2026-01-03T00:00:00.000Z' },
   { id: 'cat-rag-data', name: 'RAG 与数据', color: 'moss', createdAt: '2026-01-04T00:00:00.000Z' },
   { id: 'cat-frontend', name: '界面与前端', color: 'sage', createdAt: '2026-01-05T00:00:00.000Z' },
@@ -363,7 +364,7 @@ const STARTER_SEEDS: StarterRepoSeed[] = [
     language: 'Python',
     stars: 58400,
     topics: ['computer-vision', 'coreml', 'object-detection', 'pytorch'],
-    categories: ['cat-multimodal'],
+    categories: ['cat-multimodal', 'cat-ml'],
     pushedHoursAgo: 13,
   },
   {

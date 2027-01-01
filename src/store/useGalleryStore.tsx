@@ -60,6 +60,7 @@ const STORAGE_KEYS = {
   theme: 'rg_theme',
   payload: 'rg_gallery_payload_v1',
   starterPackVer: 'rg_starter_pack_ver',
+  catMlMigrated: 'rg_cat_ml_migrated_v1',
   repoCache: 'rg_repo_cache_v1',
   radarResults: 'rg_radar_results_v1',
   llmConfig: 'rg_llm_config_v1',
@@ -183,6 +184,54 @@ function loadInitialLlmConfig(): LlmConfig {
   return { baseUrl: '', apiKey: '', model: '', useServerProxy: false };
 }
 
+function insertBuiltInMlCategory(
+  payload: GallerySyncPayload,
+  markMigrated: boolean
+): { payload: GallerySyncPayload; added: boolean } {
+  if (localStorage.getItem(STORAGE_KEYS.catMlMigrated) === '1') {
+    return { payload, added: false };
+  }
+
+  const mlDef = DEFAULT_CATEGORIES.find((c) => c.id === 'cat-ml');
+  if (!mlDef) {
+    return { payload, added: false };
+  }
+
+  const alreadyExists = payload.categories.some(
+    (c) => c.id === mlDef.id || c.name.trim() === mlDef.name
+  );
+  if (alreadyExists) {
+    if (markMigrated) {
+      localStorage.setItem(STORAGE_KEYS.catMlMigrated, '1');
+    }
+    return { payload, added: false };
+  }
+
+  const nextCategories = [...payload.categories];
+  const llmIdx = nextCategories.findIndex((c) => c.id === 'cat-llm-infra');
+  const aiIdx = nextCategories.findIndex((c) => c.id === 'cat-ai-agent');
+  if (llmIdx >= 0) {
+    nextCategories.splice(llmIdx + 1, 0, mlDef);
+  } else if (aiIdx >= 0) {
+    nextCategories.splice(aiIdx + 1, 0, mlDef);
+  } else {
+    nextCategories.push(mlDef);
+  }
+
+  if (markMigrated) {
+    localStorage.setItem(STORAGE_KEYS.catMlMigrated, '1');
+  }
+
+  return {
+    payload: {
+      ...payload,
+      updatedAt: new Date().toISOString(),
+      categories: nextCategories,
+    },
+    added: true,
+  };
+}
+
 function loadInitialPayload(): GallerySyncPayload {
   const hasToken = Boolean(localStorage.getItem(STORAGE_KEYS.token));
   const savedStarterVer = Number(localStorage.getItem(STORAGE_KEYS.starterPackVer) || '0');
@@ -205,12 +254,14 @@ function loadInitialPayload(): GallerySyncPayload {
             ...STARTER_REPO_CATEGORIES,
             ...normalized.repoCategories,
           };
-          const existingCatIds = new Set(normalized.categories.map((c) => c.id));
+          const withMl = insertBuiltInMlCategory(normalized, false).payload;
+          const existingCatIds = new Set(withMl.categories.map((c) => c.id));
           const mergedCats = [
-            ...normalized.categories,
+            ...withMl.categories,
             ...DEFAULT_CATEGORIES.filter((c) => !existingCatIds.has(c.id)),
           ];
           localStorage.setItem(STORAGE_KEYS.starterPackVer, String(STARTER_PACK_VERSION));
+          localStorage.setItem(STORAGE_KEYS.catMlMigrated, '1');
           return {
             ...normalized,
             categories: mergedCats,
@@ -219,7 +270,8 @@ function loadInitialPayload(): GallerySyncPayload {
             repoCategories: mergedRepoCats,
           };
         }
-        return normalized;
+        // One-time non-destructive addition of built-in "机器学习" category for existing users
+        return insertBuiltInMlCategory(normalized, !hasToken).payload;
       }
     }
   } catch {
@@ -227,6 +279,7 @@ function loadInitialPayload(): GallerySyncPayload {
   }
 
   localStorage.setItem(STORAGE_KEYS.starterPackVer, String(STARTER_PACK_VERSION));
+  localStorage.setItem(STORAGE_KEYS.catMlMigrated, '1');
   return {
     version: 1,
     updatedAt: new Date().toISOString(),
@@ -492,7 +545,11 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
               lastRemoteEtagRef.current = remote.etag;
               localStorage.setItem(STORAGE_KEYS.gistRemoteUpdatedAt, remote.remoteUpdatedAt);
               const normalizedRemote = normalizePayload(remote.payload);
-              setPayload(normalizedRemote);
+              const { payload: migratedRemote, added: mlAdded } = insertBuiltInMlCategory(
+                normalizedRemote,
+                true
+              );
+              setPayload(migratedRemote);
               if (remote.graph) {
                 setAiGraph((prev) => {
                   const nextGraph =
@@ -504,7 +561,7 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
                   return nextGraph;
                 });
               }
-              dirtyRef.current = false;
+              dirtyRef.current = mlAdded;
               const nowIso = new Date().toISOString();
               setLastSyncedAt(nowIso);
               localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);

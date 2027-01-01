@@ -173,6 +173,13 @@ export const CATEGORY_PALETTE: Record<CategoryColor, CategoryColorToken> = {
     softText: 'var(--cat-amber-text)',
     softBorder: 'var(--cat-amber-border)',
   },
+  coral: {
+    label: '陶土橘',
+    dot: '#B86F52',
+    softBg: 'var(--cat-coral-bg)',
+    softText: 'var(--cat-coral-text)',
+    softBorder: 'var(--cat-coral-border)',
+  },
 };
 
 export const CATEGORY_COLOR_KEYS: CategoryColor[] = [
@@ -184,4 +191,5 @@ export const CATEGORY_COLOR_KEYS: CategoryColor[] = [
   'moss',
   'sky',
   'amber',
+  'coral',
 ];

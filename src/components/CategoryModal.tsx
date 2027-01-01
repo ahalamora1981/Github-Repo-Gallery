@@ -113,7 +113,7 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
           <label className="block text-[12.5px] font-medium text-[var(--ink-secondary)] mb-2">
             标签色调
           </label>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             {CATEGORY_COLOR_KEYS.map((key) => {
               const token = CATEGORY_PALETTE[key];
               const selected = color === key;

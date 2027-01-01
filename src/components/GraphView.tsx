@@ -731,30 +731,65 @@ export const GraphView: React.FC<GraphViewProps> = ({ onSelectRepo, onOpenSettin
         const tNode = link.target as CanvasNode;
         if (typeof sNode?.x !== 'number' || typeof tNode?.x !== 'number') return;
 
-        const isConnected = focusId && (sNode.id === focusId || tNode.id === focusId);
+        const isConnected = Boolean(focusId && (sNode.id === focusId || tNode.id === focusId));
         const isLinkHover = hoveredLinkRef.current === link.id;
-        if (!isConnected && !isLinkHover && globalScale < 2.4) return;
 
-        // Offset label slightly away from the focused hub so fan-out edge pills separate cleanly
+        // Hovered edge label is rendered crisp and opaque in onRenderFramePost above all nodes
+        if (isLinkHover) return;
+        // When a node is focused, hide unrelated edge labels completely to avoid visual clutter
+        if (focusId && !isConnected) return;
+        // When no node is focused, only whisper edge labels when deeply zoomed in
+        if (!focusId && globalScale < 2.2) return;
+
+        const text = link.edge.label;
+        if (!text) return;
+
+        // Offset label slightly away from the focused hub so fan-out labels separate cleanly
         const labelT = focusId === sNode.id ? 0.6 : focusId === tNode.id ? 0.4 : 0.5;
         const midX = sNode.x + (tNode.x - sNode.x) * labelT;
         const midY = sNode.y! + (tNode.y! - sNode.y!) * labelT;
         const dark = themeDarkRef.current;
         const meta = RELATION_META[link.edge.type] ?? RELATION_META.similar_topic;
-        const text = link.edge.label;
-        if (!text) return;
 
         ctx.save();
         const fontSize = Math.max(8.5, Math.min(11, 10 / Math.pow(globalScale, 0.35)));
         ctx.font = `500 ${fontSize}px "Plus Jakarta Sans", "Noto Sans SC", sans-serif`;
-        const w = ctx.measureText(text).width + 8;
-        const h = fontSize + 4;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.globalAlpha = isConnected ? 0.36 : 0.24;
+        ctx.fillStyle = dark ? meta.colorDark : meta.colorLight;
+        ctx.fillText(text, midX, midY);
+        ctx.restore();
+      })
+      .onRenderFramePost((ctx, globalScale) => {
+        const hoverId = hoveredLinkRef.current;
+        if (!hoverId) return;
+        const hovered = (fg.graphData().links as CanvasLink[]).find((l) => l.id === hoverId);
+        if (!hovered || !hovered.edge.label) return;
 
-        ctx.fillStyle = dark ? 'rgba(24, 32, 28, 0.9)' : 'rgba(255, 255, 255, 0.92)';
-        ctx.strokeStyle = dark ? `${meta.colorDark}88` : `${meta.colorLight}88`;
-        ctx.lineWidth = 0.8 / Math.max(0.7, Math.sqrt(globalScale));
+        const sNode = hovered.source as CanvasNode;
+        const tNode = hovered.target as CanvasNode;
+        if (typeof sNode?.x !== 'number' || typeof tNode?.x !== 'number') return;
+
+        const focusId = hoveredNodeRef.current ?? selectedNodeRef.current;
+        const labelT = focusId === sNode.id ? 0.6 : focusId === tNode.id ? 0.4 : 0.5;
+        const midX = sNode.x + (tNode.x - sNode.x) * labelT;
+        const midY = sNode.y! + (tNode.y! - sNode.y!) * labelT;
+        const dark = themeDarkRef.current;
+        const meta = RELATION_META[hovered.edge.type] ?? RELATION_META.similar_topic;
+        const text = hovered.edge.label;
+
+        ctx.save();
+        const fontSize = Math.max(9, Math.min(11.5, 10.5 / Math.pow(globalScale, 0.35)));
+        ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", "Noto Sans SC", sans-serif`;
+        const w = ctx.measureText(text).width + 10;
+        const h = fontSize + 5;
+
+        ctx.fillStyle = dark ? 'rgba(24, 32, 28, 0.94)' : 'rgba(255, 255, 255, 0.94)';
+        ctx.strokeStyle = dark ? `${meta.colorDark}aa` : `${meta.colorLight}aa`;
+        ctx.lineWidth = 0.9 / Math.max(0.7, Math.sqrt(globalScale));
         ctx.beginPath();
-        ctx.roundRect(midX - w / 2, midY - h / 2, w, h, 4);
+        ctx.roundRect(midX - w / 2, midY - h / 2, w, h, 4.5);
         ctx.fill();
         ctx.stroke();
 
@@ -765,9 +800,11 @@ export const GraphView: React.FC<GraphViewProps> = ({ onSelectRepo, onOpenSettin
         ctx.restore();
       })
       .onNodeHover((node) => {
+        hoveredNodeRef.current = node ? node.id : null;
         setHoveredNodeId(node ? node.id : null);
       })
       .onLinkHover((link) => {
+        hoveredLinkRef.current = link ? link.id : null;
         setHoveredLinkId(link ? link.id : null);
       })
       .onNodeClick((node) => {

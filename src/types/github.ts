@@ -150,7 +150,8 @@ export type CategoryColor =
   | 'rose'
   | 'moss'
   | 'sky'
-  | 'amber';
+  | 'amber'
+  | 'coral';
 
 export interface Category {
   id: string;
