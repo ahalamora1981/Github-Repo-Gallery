@@ -56,12 +56,186 @@ function getOAuthEnv() {
   };
 }
 
+const TRENDING_CACHE_TTL_MS = 20 * 60 * 1000;
+const TRENDING_FORCE_COOLDOWN_MS = 60 * 1000;
+const trendingCache = new Map();
+
+function decodeHtmlEntities(input) {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/gi, "'")
+    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(Number(num)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+function parseTrendingNumber(raw) {
+  if (!raw) return 0;
+  const cleaned = raw.replace(/,/g, '').trim();
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : 0;
+}
+
+function parseGitHubTrendingHtml(html, since) {
+  const articles = html.split(/<article\s+class="Box-row">/).slice(1);
+  const items = [];
+
+  for (let i = 0; i < articles.length; i += 1) {
+    const block = articles[i];
+    const repoMatch = block.match(/<h2[^>]*>[\s\S]*?href="\/([^"/\s]+\/[^"/\s]+)"/);
+    if (!repoMatch) continue;
+
+    const fullName = repoMatch[1].trim();
+    const [owner, name] = fullName.split('/');
+    if (!owner || !name) continue;
+
+    const descMatch = block.match(/<p[^>]*class="col-9[^"]*"[^>]*>([\s\S]*?)<\/p>/);
+    const description = descMatch
+      ? decodeHtmlEntities(descMatch[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim())
+      : null;
+
+    const langMatch = block.match(/itemprop="programmingLanguage"[^>]*>([^<]+)<\/span>/);
+    const language = langMatch ? decodeHtmlEntities(langMatch[1].trim()) : null;
+
+    const starsMatch = block.match(
+      /href="\/[^"/\s]+\/[^"/\s]+\/stargazers"[^>]*>[\s\S]*?<\/svg>([\s\S]*?)<\/a>/
+    );
+    const forksMatch = block.match(
+      /href="\/[^"/\s]+\/[^"/\s]+\/forks"[^>]*>[\s\S]*?<\/svg>([\s\S]*?)<\/a>/
+    );
+    const deltaMatch = block.match(/([\d,]+)\s+stars\s+(today|this week|this month)/i);
+
+    const stars = parseTrendingNumber(starsMatch?.[1]);
+    const forks = parseTrendingNumber(forksMatch?.[1]);
+    const starsDelta = parseTrendingNumber(deltaMatch?.[1]);
+
+    // Deterministic positive numeric ID for React keys
+    let hash = 0;
+    for (let c = 0; c < fullName.length; c += 1) {
+      hash = (hash * 31 + fullName.charCodeAt(c)) >>> 0;
+    }
+
+    items.push({
+      id: hash || i + 1,
+      full_name: fullName,
+      name,
+      owner: {
+        login: owner,
+        avatar_url: `https://github.com/${owner}.png?size=64`,
+        html_url: `https://github.com/${owner}`,
+      },
+      html_url: `https://github.com/${fullName}`,
+      description,
+      language,
+      stargazers_count: stars,
+      forks_count: forks,
+      open_issues_count: 0,
+      topics: [],
+      private: false,
+      archived: false,
+      fork: false,
+      default_branch: 'main',
+      homepage: null,
+      pushed_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      created_at: '',
+      clone_url: `https://github.com/${fullName}.git`,
+      license: null,
+      trending_stars_delta: starsDelta,
+      trending_period: since,
+      trending_rank: i + 1,
+    });
+  }
+
+  return items;
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
 
   if (pathname === '/api/health' && req.method === 'GET') {
     sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (pathname === '/api/trending' && req.method === 'GET') {
+    const rawSince = (url.searchParams.get('since') || 'weekly').toLowerCase();
+    const since = ['daily', 'weekly', 'monthly'].includes(rawSince) ? rawSince : 'weekly';
+    const rawLang = (url.searchParams.get('language') || '').trim();
+    const langSlug =
+      rawLang && rawLang.toLowerCase() !== 'all'
+        ? encodeURIComponent(rawLang.toLowerCase().replace(/\s+/g, '-'))
+        : '';
+    const forceRefresh = url.searchParams.get('refresh') === '1';
+
+    const cacheKey = `${langSlug || 'all'}|${since}`;
+    const cached = trendingCache.get(cacheKey);
+    const now = Date.now();
+
+    if (
+      cached &&
+      ((!forceRefresh && cached.expiresAt > now) ||
+        (forceRefresh && now - cached.fetchedAt < TRENDING_FORCE_COOLDOWN_MS))
+    ) {
+      sendJson(res, 200, {
+        items: cached.items,
+        since,
+        language: rawLang || 'All',
+        cached: true,
+        updatedAt: new Date(cached.fetchedAt).toISOString(),
+      });
+      return;
+    }
+
+    const targetUrl = langSlug
+      ? `https://github.com/trending/${langSlug}?since=${since}`
+      : `https://github.com/trending?since=${since}`;
+
+    try {
+      const ghRes = await fetch(targetUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; GitHubRepoGallery/1.0)',
+          Accept: 'text/html,application/xhtml+xml',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      });
+
+      if (!ghRes.ok) {
+        sendJson(res, 502, {
+          error: `拉取 GitHub 官方趋势页失败 (${ghRes.status})`,
+        });
+        return;
+      }
+
+      const html = await ghRes.text();
+      const items = parseGitHubTrendingHtml(html, since);
+
+      if (trendingCache.size >= 40) {
+        const oldestKey = trendingCache.keys().next().value;
+        if (oldestKey) trendingCache.delete(oldestKey);
+      }
+      trendingCache.set(cacheKey, {
+        items,
+        fetchedAt: now,
+        expiresAt: now + TRENDING_CACHE_TTL_MS,
+      });
+
+      sendJson(res, 200, {
+        items,
+        since,
+        language: rawLang || 'All',
+        cached: false,
+        updatedAt: new Date(now).toISOString(),
+      });
+    } catch (err) {
+      sendJson(res, 502, {
+        error: err instanceof Error ? err.message : '拉取 GitHub 官方趋势异常',
+      });
+    }
     return;
   }
 

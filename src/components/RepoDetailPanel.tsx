@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -9,6 +9,7 @@ import {
   BookmarkPlus,
   BookOpen,
   Check,
+  ChevronDown,
   Clock,
   Copy,
   ExternalLink,
@@ -118,14 +119,38 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
   const [refreshingMeta, setRefreshingMeta] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rateLimitHint, setRateLimitHint] = useState<string | null>(null);
-  const [copiedClone, setCopiedClone] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const [catMenuOpen, setCatMenuOpen] = useState(false);
+  const catMenuRef = useRef<HTMLDivElement>(null);
   const [liveRepo, setLiveRepo] = useState<GitHubRepo>(repo);
 
   useEffect(() => {
     setLiveRepo(repo);
     setActiveTab('readme');
+    setCatMenuOpen(false);
   }, [repo]);
+
+  useEffect(() => {
+    if (!catMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (catMenuRef.current && !catMenuRef.current.contains(e.target as Node)) {
+        setCatMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setCatMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc, true);
+    };
+  }, [catMenuOpen]);
 
   useEffect(() => {
     onConfirmModalChange?.(confirmRemoveOpen);
@@ -180,15 +205,15 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
   const assignedCatIds = repoCategories[repoKey] ?? [];
   const activeWatchRule = watchRules.find((r) => r.repoFullName === repoKey);
 
-  const handleCopyClone = async () => {
-    const cmd = `git clone ${liveRepo.clone_url || `https://github.com/${liveRepo.full_name}.git`}`;
+  const handleCopyUrl = async () => {
+    const url = liveRepo.html_url || `https://github.com/${liveRepo.full_name}`;
     try {
-      await navigator.clipboard.writeText(cmd);
-      setCopiedClone(true);
-      notify('已复制 git clone 命令', 'success');
-      window.setTimeout(() => setCopiedClone(false), 1800);
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(true);
+      notify('已复制仓库链接', 'success');
+      window.setTimeout(() => setCopiedUrl(false), 1800);
     } catch {
-      notify('复制失败，请手动复制仓库地址', 'error');
+      notify('复制失败，请手动复制仓库链接', 'error');
     }
   };
 
@@ -250,14 +275,8 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
           </div>
         </div>
 
-        {liveRepo.description && (
-          <p className="mt-3 text-[13.5px] leading-relaxed text-[var(--ink-secondary)]">
-            {liveRepo.description}
-          </p>
-        )}
-
         {/* Meta stats strip */}
-        <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-[12.5px] text-[var(--ink-secondary)]">
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12.5px] text-[var(--ink-secondary)]">
           {liveRepo.language && (
             <span className="inline-flex items-center gap-1.5">
               <span
@@ -299,7 +318,7 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
         </div>
 
         {/* Primary Actions */}
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="mt-3.5 flex flex-wrap items-center gap-2">
           <a
             href={liveRepo.html_url}
             target="_blank"
@@ -322,11 +341,12 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
 
           <button
             type="button"
-            onClick={handleCopyClone}
+            onClick={handleCopyUrl}
             className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-secondary)] text-[12.5px] border border-[var(--border-hairline)] transition-colors cursor-pointer"
+            title="复制仓库 GitHub 链接"
           >
-            {copiedClone ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
-            {copiedClone ? '已复制' : '复制 Clone'}
+            {copiedUrl ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
+            {copiedUrl ? '已复制' : '复制仓库链接'}
           </button>
 
           {onOpenWatchRule && (
@@ -351,6 +371,101 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
             </button>
           )}
 
+          {/* Compact Multi-select Category Dropdown */}
+          {inGallery && categories.length > 0 && (() => {
+            const assignedCats = categories.filter((c) => assignedCatIds.includes(c.id));
+            const firstCat = assignedCats[0];
+            const firstPalette = firstCat
+              ? CATEGORY_PALETTE[firstCat.color] ?? CATEGORY_PALETTE.sage
+              : null;
+
+            return (
+              <div className="relative" ref={catMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setCatMenuOpen((prev) => !prev)}
+                  aria-expanded={catMenuOpen}
+                  aria-haspopup="menu"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12.5px] font-medium border transition-colors cursor-pointer"
+                  style={
+                    firstPalette
+                      ? {
+                          backgroundColor: firstPalette.softBg,
+                          color: firstPalette.softText,
+                          borderColor: firstPalette.softBorder,
+                        }
+                      : {
+                          backgroundColor: 'var(--bg-surface)',
+                          color: 'var(--ink-secondary)',
+                          borderColor: 'var(--border-hairline)',
+                        }
+                  }
+                  title="选择归入的分类（支持多选）"
+                >
+                  {firstPalette ? (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: firstPalette.dot }}
+                    />
+                  ) : (
+                    <BookmarkPlus className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="max-w-[110px] truncate">
+                    {assignedCats.length === 0
+                      ? '归类'
+                      : assignedCats.length === 1
+                      ? firstCat.name
+                      : `${firstCat.name} +${assignedCats.length - 1}`}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                      catMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {catMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute left-0 top-[calc(100%+6px)] z-30 w-[216px] rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-strong)] p-1.5 space-y-0.5 animate-modal-in"
+                    style={{ boxShadow: 'var(--shadow-modal)' }}
+                  >
+                    <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)]">
+                      归类到（可多选）
+                    </div>
+                    {categories.map((cat) => {
+                      const selected = assignedCatIds.includes(cat.id);
+                      const palette = CATEGORY_PALETTE[cat.color] ?? CATEGORY_PALETTE.sage;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={selected}
+                          onClick={() => toggleRepoCategory(liveRepo.full_name, cat.id)}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-[12.5px] text-left transition-colors cursor-pointer ${
+                            selected
+                              ? 'bg-[var(--accent-soft)]/70 font-medium text-[var(--ink-primary)]'
+                              : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: palette.dot }}
+                            />
+                            <span className="truncate">{cat.name}</span>
+                          </span>
+                          {selected && <BookmarkCheck className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {inGallery ? (
             <button
               type="button"
@@ -372,47 +487,8 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
           )}
         </div>
 
-        {/* Inline Category Toggle Pills */}
-        {inGallery && categories.length > 0 && (
-          <div className="mt-3.5 pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-1.5">
-            <span className="text-[12px] text-[var(--ink-muted)] mr-1">归类到：</span>
-            {categories.map((cat) => {
-              const selected = assignedCatIds.includes(cat.id);
-              const palette = CATEGORY_PALETTE[cat.color] ?? CATEGORY_PALETTE.sage;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => toggleRepoCategory(liveRepo.full_name, cat.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-medium border transition-all cursor-pointer ${
-                    selected
-                      ? ''
-                      : 'bg-[var(--bg-canvas)] text-[var(--ink-secondary)] border-[var(--border-hairline)] hover:border-[var(--border-strong)]'
-                  }`}
-                  style={
-                    selected
-                      ? {
-                          backgroundColor: palette.softBg,
-                          color: palette.softText,
-                          borderColor: palette.softBorder,
-                        }
-                      : undefined
-                  }
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: palette.dot }}
-                  />
-                  <span>{cat.name}</span>
-                  {selected && <BookmarkCheck className="w-3 h-3 opacity-80" />}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
         {/* Content Tabs */}
-        <div className="mt-4 -mb-4 flex items-center gap-5">
+        <div className="mt-3.5 -mb-4 flex items-center gap-5">
           {(
             [
               { id: 'readme', label: 'README', icon: BookOpen },

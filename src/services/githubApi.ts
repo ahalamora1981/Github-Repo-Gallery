@@ -214,6 +214,113 @@ export async function fetchTrendingRepos(
   return { items: broadData.items, fallbackUsed: true };
 }
 
+export async function fetchOfficialTrendingRepos(
+  period: TrendingPeriod,
+  language: string,
+  forceRefresh = false
+): Promise<{ items: GitHubRepo[]; updatedAt?: string; cached?: boolean }> {
+  const params = new URLSearchParams({
+    since: period,
+    language: language || 'All',
+  });
+  if (forceRefresh) {
+    params.set('refresh', '1');
+  }
+
+  const res = await fetch(`/api/trending?${params.toString()}`);
+  const data = (await res.json().catch(() => ({}))) as {
+    items?: GitHubRepo[];
+    error?: string;
+    updatedAt?: string;
+    cached?: boolean;
+  };
+
+  if (!res.ok || !Array.isArray(data.items)) {
+    throw new Error(data.error || `拉取 GitHub 官方趋势失败 (${res.status})`);
+  }
+
+  return {
+    items: data.items,
+    updatedAt: data.updatedAt,
+    cached: data.cached,
+  };
+}
+
+export interface SearchGitHubReposOptions {
+  query: string;
+  language?: string;
+  sort?: 'best-match' | 'stars' | 'updated';
+  perPage?: number;
+  page?: number;
+}
+
+const SEARCH_CACHE_TTL_MS = 2 * 60 * 1000;
+const SEARCH_CACHE_MAX = 40;
+const searchReposCache = new Map<
+  string,
+  { expiresAt: number; data: { items: GitHubRepo[]; totalCount: number } }
+>();
+
+export async function searchGitHubRepos(
+  options: SearchGitHubReposOptions,
+  token?: string
+): Promise<{ items: GitHubRepo[]; totalCount: number }> {
+  const rawQuery = options.query.trim();
+  if (!rawQuery) {
+    return { items: [], totalCount: 0 };
+  }
+
+  const language = options.language && options.language !== 'All' ? options.language.trim() : '';
+  const sort = options.sort ?? 'stars';
+  const perPage = Math.min(30, Math.max(1, options.perPage ?? 10));
+  const page = Math.max(1, options.page ?? 1);
+
+  const cacheKey = `${rawQuery.toLowerCase()}|${language.toLowerCase()}|${sort}|${perPage}|${page}|${token ? 'auth' : 'anon'}`;
+  const cached = searchReposCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  const q = language ? `${rawQuery} language:"${language}"` : rawQuery;
+  const params = new URLSearchParams({
+    q,
+    per_page: String(perPage),
+    page: String(page),
+  });
+  if (sort !== 'best-match') {
+    params.set('sort', sort);
+    params.set('order', 'desc');
+  }
+
+  try {
+    const { data } = await requestJson<SearchReposResponse>(
+      `/search/repositories?${params.toString()}`,
+      token
+    );
+    const result = {
+      items: data.items ?? [],
+      totalCount: Number(data.total_count ?? data.items?.length ?? 0),
+    };
+    if (searchReposCache.size >= SEARCH_CACHE_MAX) {
+      const oldestKey = searchReposCache.keys().next().value;
+      if (oldestKey) searchReposCache.delete(oldestKey);
+    }
+    searchReposCache.set(cacheKey, {
+      expiresAt: Date.now() + SEARCH_CACHE_TTL_MS,
+      data: result,
+    });
+    return result;
+  } catch (err) {
+    if (err instanceof GitHubApiError && (err.status === 403 || err.status === 429)) {
+      throw new GitHubApiError(
+        'GitHub 搜索请求过于频繁（配额为已登录 30 次/分钟），请稍候几十秒再试。',
+        err.status
+      );
+    }
+    throw err;
+  }
+}
+
 function decodeBase64Utf8(base64: string): string {
   const cleaned = base64.replace(/\s/g, '');
   const binary = atob(cleaned);

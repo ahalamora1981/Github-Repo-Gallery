@@ -5,12 +5,15 @@ import {
   BookmarkPlus,
   Check,
   Clock,
+  Flame,
   RefreshCw,
+  Sparkles,
   Star,
+  TrendingUp,
 } from 'lucide-react';
-import { fetchTrendingRepos } from '../services/githubApi';
+import { fetchOfficialTrendingRepos, fetchTrendingRepos } from '../services/githubApi';
 import { useGallery } from '../store/useGalleryStore';
-import type { GitHubRepo, TrendingPeriod } from '../types/github';
+import type { GitHubRepo, TrendingPeriod, TrendingSource } from '../types/github';
 import {
   CATEGORY_PALETTE,
   formatCompactNumber,
@@ -35,7 +38,13 @@ const POPULAR_LANGUAGES = [
   'Java',
 ];
 
-const PERIOD_OPTIONS: { value: TrendingPeriod; label: string }[] = [
+const OFFICIAL_PERIOD_OPTIONS: { value: TrendingPeriod; label: string; deltaLabel: string }[] = [
+  { value: 'daily', label: '今日', deltaLabel: '今日' },
+  { value: 'weekly', label: '本周', deltaLabel: '本周' },
+  { value: 'monthly', label: '本月', deltaLabel: '本月' },
+];
+
+const NEW_REPO_PERIOD_OPTIONS: { value: TrendingPeriod; label: string }[] = [
   { value: 'daily', label: '近 3 天热飙' },
   { value: 'weekly', label: '本周新星' },
   { value: 'monthly', label: '本月流行' },
@@ -49,6 +58,7 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
     saveTrendingRepo,
   } = useGallery();
 
+  const [source, setSource] = useState<TrendingSource>('official');
   const [period, setPeriod] = useState<TrendingPeriod>('weekly');
   const [language, setLanguage] = useState<string>('All');
   const [repos, setRepos] = useState<GitHubRepo[]>([]);
@@ -58,22 +68,31 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
   const [pickerRepoKey, setPickerRepoKey] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
 
-  const loadTrending = React.useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetchTrendingRepos(period, language, token || undefined);
-      setRepos(res.items);
-      setFallbackUsed(res.fallbackUsed);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载流行榜单失败');
-    } finally {
-      setLoading(false);
-    }
-  }, [period, language, token]);
+  const loadTrending = React.useCallback(
+    async (forceRefresh = false) => {
+      setLoading(true);
+      setError(null);
+      setFallbackUsed(false);
+      try {
+        if (source === 'official') {
+          const res = await fetchOfficialTrendingRepos(period, language, forceRefresh);
+          setRepos(res.items);
+        } else {
+          const res = await fetchTrendingRepos(period, language, token || undefined);
+          setRepos(res.items);
+          setFallbackUsed(res.fallbackUsed);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '加载流行榜单失败');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [source, period, language, token]
+  );
 
   useEffect(() => {
-    loadTrending();
+    void loadTrending(false);
   }, [loadTrending]);
 
   const handleSaveWithCategory = async (repo: GitHubRepo, categoryId?: string) => {
@@ -87,36 +106,81 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
     }
   };
 
+  const periodOptions = source === 'official' ? OFFICIAL_PERIOD_OPTIONS : NEW_REPO_PERIOD_OPTIONS;
+
   return (
     <div className="w-full max-w-[1848px] mx-auto space-y-5">
       {/* Filter Bar */}
       <div className="bg-[var(--bg-surface)] p-3.5 rounded-[14px] border border-[var(--border-hairline)] space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="inline-flex rounded-[10px] bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-hairline)]">
-            {PERIOD_OPTIONS.map((opt) => (
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Source Switcher: Official GitHub Trending vs Newly Created Hot Repos */}
+            <div
+              role="tablist"
+              aria-label="榜单来源"
+              className="inline-flex rounded-[10px] bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-hairline)]"
+            >
               <button
-                key={opt.value}
                 type="button"
-                onClick={() => setPeriod(opt.value)}
-                className={`px-3 py-1.5 rounded-[8px] text-[12.5px] font-medium transition-colors cursor-pointer ${
-                  period === opt.value
-                    ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-2xs'
+                role="tab"
+                aria-selected={source === 'official'}
+                onClick={() => setSource('official')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-[12.5px] font-medium transition-colors cursor-pointer ${
+                  source === 'official'
+                    ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xs'
                     : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}
+                title="同步 GitHub 官网 Trending 页：按本周期新增 Star 数排名（含老牌项目）"
               >
-                {opt.label}
+                <Flame className="w-3.5 h-3.5" />
+                <span>官方趋势</span>
               </button>
-            ))}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={source === 'new-repos'}
+                onClick={() => setSource('new-repos')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-[12.5px] font-medium transition-colors cursor-pointer ${
+                  source === 'new-repos'
+                    ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xs'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+                title="搜索近期新创建的开源仓库：按总 Star 数排名"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>新创热榜</span>
+              </button>
+            </div>
+
+            <span className="hidden sm:inline-block h-4 w-px bg-[var(--border-hairline)]" />
+
+            {/* Time Range Switcher */}
+            <div className="inline-flex rounded-[10px] bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-hairline)]">
+              {periodOptions.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setPeriod(opt.value)}
+                  className={`px-3 py-1.5 rounded-[8px] text-[12.5px] font-medium transition-colors cursor-pointer ${
+                    period === opt.value
+                      ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xs'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <button
             type="button"
-            onClick={loadTrending}
+            onClick={() => void loadTrending(true)}
             disabled={loading}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] text-[12.5px] text-[var(--ink-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>换一批刷新</span>
+            <span>刷新榜单</span>
           </button>
         </div>
 
@@ -141,7 +205,13 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
         </div>
       </div>
 
-      {fallbackUsed && !loading && !error && (
+      {source === 'official' && !loading && !error && (
+        <div className="text-[12px] text-[var(--ink-muted)] px-1">
+          与 GitHub 官网 Trending 同步：按「{OFFICIAL_PERIOD_OPTIONS.find((o) => o.value === period)?.label}新增 Star」排名（包含成熟开源项目）。
+        </div>
+      )}
+
+      {source === 'new-repos' && fallbackUsed && !loading && !error && (
         <div className="text-[12.5px] text-[var(--ink-muted)] px-1">
           当前筛选下近期新仓库较少，已为你展示近期活跃的高 Star 热门项目。
         </div>
@@ -175,7 +245,7 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
             <p className="mt-1 opacity-90">{error}</p>
             <button
               type="button"
-              onClick={loadTrending}
+              onClick={() => void loadTrending(true)}
               className="mt-3 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] text-[var(--ink-primary)] text-[12.5px] font-medium cursor-pointer"
             >
               重新加载
@@ -322,10 +392,24 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ onSelectRepo }) => {
                       {formatCompactNumber(repo.stargazers_count)}
                     </span>
                   </div>
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="w-3 h-3" />
-                    {formatRelativeTime(repo.pushed_at)}
-                  </span>
+                  {typeof repo.trending_stars_delta === 'number' && repo.trending_stars_delta > 0 ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] font-medium bg-[var(--accent-soft)] text-[var(--accent)] font-mono-code shrink-0">
+                      <TrendingUp className="w-3 h-3" />
+                      <span>
+                        +{formatCompactNumber(repo.trending_stars_delta)}{' '}
+                        {repo.trending_period === 'daily'
+                          ? '今日'
+                          : repo.trending_period === 'monthly'
+                          ? '本月'
+                          : '本周'}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      {formatRelativeTime(repo.pushed_at)}
+                    </span>
+                  )}
                 </div>
               </article>
             );

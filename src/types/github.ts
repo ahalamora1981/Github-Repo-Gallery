@@ -29,6 +29,10 @@ export interface GitHubRepo {
     spdx_id: string;
     name: string;
   } | null;
+  /** Populated only for official GitHub Trending items */
+  trending_stars_delta?: number;
+  trending_period?: TrendingPeriod;
+  trending_rank?: number;
 }
 
 export interface GitHubUser {
@@ -161,6 +165,7 @@ export interface RateLimitInfo {
 }
 
 export type TrendingPeriod = 'daily' | 'weekly' | 'monthly';
+export type TrendingSource = 'official' | 'new-repos';
 export type ActiveView = 'collections' | 'my-repos' | 'trending' | 'radar';
 export type SortOption = 'pushed' | 'stars' | 'name';
 export type ViewMode = 'grid' | 'list';
