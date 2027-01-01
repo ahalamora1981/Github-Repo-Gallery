@@ -362,6 +362,16 @@ export const RepoCard: React.FC<RepoCardProps> = ({
                 {repo.private ? '私有' : '公开'}
               </span>
             )}
+            <a
+              href={repo.html_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-subtle)] opacity-0 group-hover:opacity-100 transition-all"
+              title="直接打开 GitHub 页面"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
             {onToggleFavorite && (
               <button
                 type="button"
@@ -381,16 +391,6 @@ export const RepoCard: React.FC<RepoCardProps> = ({
                 <Star className={`w-3.5 h-3.5 ${isFavorite ? 'fill-amber-400 text-amber-500' : ''}`} />
               </button>
             )}
-            <a
-              href={repo.html_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-subtle)] opacity-0 group-hover:opacity-100 transition-all"
-              title="直接打开 GitHub 页面"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
           </div>
         </div>
 

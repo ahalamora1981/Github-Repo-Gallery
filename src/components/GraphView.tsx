@@ -4,7 +4,6 @@ import {
   AlertCircle,
   ArrowRight,
   BookOpen,
-  ChevronDown,
   CloudUpload,
   ExternalLink,
   EyeOff,
@@ -1022,16 +1021,15 @@ export const GraphView: React.FC<GraphViewProps> = ({ onSelectRepo, onOpenSettin
         />
       </div>
 
-      {/* 2. Top-Right Floating Command Stack: Search & Filter (Row 1) + AI Action & More (Row 2) */}
+      {/* 2. Top-Right Unified Floating Command Bar: Search | Filter | AI Mining */}
       <div className="absolute right-4 top-4 z-30 flex flex-col items-end gap-2">
-        {/* Row 1: Search + Filter Bar */}
         <div
           ref={filterPopoverRef}
-          className="relative z-30 w-[244px] sm:w-[256px] flex items-center h-10 rounded-[12px] bg-[var(--bg-surface)]/92 backdrop-blur-md border border-[var(--border-hairline)] p-1"
+          className="relative z-30 flex items-center h-10 rounded-[12px] bg-[var(--bg-surface)]/92 backdrop-blur-md border border-[var(--border-hairline)] p-1"
           style={{ boxShadow: 'var(--shadow-card-hover)' }}
         >
           {/* In-graph search to focus */}
-          <div className="flex-1 min-w-0 flex items-center gap-2 h-8 px-2.5 rounded-[8px] focus-within:bg-[var(--bg-canvas)] transition-colors">
+          <div className="w-[124px] sm:w-[136px] flex items-center gap-1.5 h-8 px-2 rounded-[8px] focus-within:bg-[var(--bg-canvas)] transition-colors">
             <Search className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
             <input
               type="text"
@@ -1074,7 +1072,7 @@ export const GraphView: React.FC<GraphViewProps> = ({ onSelectRepo, onOpenSettin
               setFilterPopoverOpen((v) => !v);
             }}
             aria-expanded={filterPopoverOpen}
-            className={`h-8 px-3 rounded-[8px] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+            className={`h-8 px-2.5 rounded-[8px] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
               filterPopoverOpen || activeFilterCount > 0
                 ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
@@ -1088,6 +1086,121 @@ export const GraphView: React.FC<GraphViewProps> = ({ onSelectRepo, onOpenSettin
               </span>
             )}
           </button>
+
+          <div className="h-4 w-px bg-[var(--border-hairline)] mx-1 shrink-0" />
+
+          {/* AI Mining Dropdown Trigger */}
+          <div ref={moreMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              disabled={isAnalyzingGraph}
+              onClick={() => {
+                setSearchDropdownOpen(false);
+                setFilterPopoverOpen(false);
+                setMoreMenuOpen((v) => !v);
+              }}
+              aria-label="AI 挖掘"
+              aria-expanded={moreMenuOpen}
+              className={`h-8 px-2.5 rounded-[8px] text-[12.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait ${
+                moreMenuOpen
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'text-[var(--accent)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              <span>{isAnalyzingGraph ? '挖掘中' : 'AI 挖掘'}</span>
+              {!isAnalyzingGraph && hasLlmConfig && hasAiEdges && unanalyzedCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[10.5px] font-semibold tabular-nums leading-none">
+                  +{unanalyzedCount}
+                </span>
+              )}
+            </button>
+
+            {moreMenuOpen && !isAnalyzingGraph && (
+              <div
+                className="absolute -right-1 top-full mt-3 w-56 rounded-[13px] bg-[var(--bg-surface)] border border-[var(--border-strong)] p-1.5 z-50 animate-modal-in space-y-0.5"
+                style={{ boxShadow: 'var(--shadow-modal)' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    handlePrimaryAiClick();
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-[12.5px] font-medium text-[var(--accent)] bg-[var(--accent-soft)]/70 hover:bg-[var(--accent-soft)] transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {!hasLlmConfig
+                      ? '配置模型并开始 AI 挖掘'
+                      : hasAiEdges && unanalyzedCount > 0
+                        ? `增量 AI 挖掘 (+${unanalyzedCount})`
+                        : hasAiEdges
+                          ? '重新 AI 挖掘'
+                          : '开始 AI 深度挖掘'}
+                  </span>
+                </button>
+
+                {hasLlmConfig && hasAiEdges && unanalyzedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      void analyzeAiGraph('full');
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-[12.5px] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+                    <span>全量重新 AI 挖掘</span>
+                  </button>
+                )}
+
+                <div className="my-1 border-t border-[var(--border-hairline)]" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenSettings();
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-[12.5px] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                >
+                  <Settings className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+                  <span>模型与 API 设置</span>
+                </button>
+
+                {token && hasAiEdges && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      void syncGraphToGist();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-[12.5px] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+                    <span>同步图谱到 Gist</span>
+                  </button>
+                )}
+
+                {hasAiEdges && (
+                  <>
+                    <div className="my-1 border-t border-[var(--border-hairline)]" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        clearAiGraph();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-[12.5px] text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>清除 AI 关系缓存</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Search Autocomplete Dropdown (flush-aligned to Row 1 edges, above Row 2) */}
           {searchDropdownOpen && searchMatches.length > 0 && (
@@ -1225,147 +1338,27 @@ export const GraphView: React.FC<GraphViewProps> = ({ onSelectRepo, onOpenSettin
           )}
         </div>
 
-        {/* Row 2: Unified "AI 挖掘相关设置" Dropdown Button (right-aligned under Row 1) */}
-        <div className="relative z-20 flex justify-end">
-          {isAnalyzingGraph ? (
-            <div
-              className="inline-flex items-center justify-between gap-2.5 max-w-[380px] h-10 px-3.5 rounded-[12px] bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--accent)]/35 text-[var(--accent)] text-[12.5px] font-medium"
-              style={{ boxShadow: 'var(--shadow-card-hover)' }}
+        {/* Progress Pill (only shown while AI mining is actively running) */}
+        {isAnalyzingGraph && (
+          <div
+            className="relative z-20 inline-flex items-center justify-between gap-2.5 max-w-[380px] h-10 px-3.5 rounded-[12px] bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--accent)]/35 text-[var(--accent)] text-[12.5px] font-medium"
+            style={{ boxShadow: 'var(--shadow-card-hover)' }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              <span className="truncate">
+                {graphProgress?.message || '正在分析仓库关系...'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={cancelGraphAnalysis}
+              className="px-2 py-1 rounded-[7px] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:text-[var(--danger)] text-[11.5px] cursor-pointer shrink-0"
             >
-              <div className="flex items-center gap-2 min-w-0">
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                <span className="truncate">
-                  {graphProgress?.message || '正在分析仓库关系...'}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={cancelGraphAnalysis}
-                className="px-2 py-1 rounded-[7px] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:text-[var(--danger)] text-[11.5px] cursor-pointer shrink-0"
-              >
-                取消
-              </button>
-            </div>
-          ) : (
-            <div ref={moreMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchDropdownOpen(false);
-                  setFilterPopoverOpen(false);
-                  setMoreMenuOpen((v) => !v);
-                }}
-                aria-label="AI 挖掘相关设置"
-                aria-expanded={moreMenuOpen}
-                className={`inline-flex items-center gap-2 h-10 px-3.5 rounded-[12px] backdrop-blur-md border text-[12.5px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                  moreMenuOpen
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/35 text-[var(--accent)]'
-                    : 'bg-[var(--bg-surface)]/92 hover:bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--accent)]'
-                }`}
-                style={{ boxShadow: 'var(--shadow-card-hover)' }}
-              >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>AI 挖掘相关设置</span>
-                {hasLlmConfig && hasAiEdges && unanalyzedCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[10.5px] font-semibold tabular-nums leading-none">
-                    +{unanalyzedCount}
-                  </span>
-                )}
-                <ChevronDown
-                  className={`w-3.5 h-3.5 opacity-75 transition-transform duration-200 ${
-                    moreMenuOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              {moreMenuOpen && (
-                <div
-                  className="absolute right-0 top-full mt-2 w-56 rounded-[13px] bg-[var(--bg-surface)] border border-[var(--border-strong)] p-1.5 z-50 animate-modal-in space-y-0.5"
-                  style={{ boxShadow: 'var(--shadow-modal)' }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      handlePrimaryAiClick();
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-[12.5px] font-medium text-[var(--accent)] bg-[var(--accent-soft)]/70 hover:bg-[var(--accent-soft)] transition-colors cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      {!hasLlmConfig
-                        ? '配置模型并开始 AI 挖掘'
-                        : hasAiEdges && unanalyzedCount > 0
-                          ? `增量 AI 挖掘 (+${unanalyzedCount})`
-                          : hasAiEdges
-                            ? '重新 AI 挖掘'
-                            : '开始 AI 深度挖掘'}
-                    </span>
-                  </button>
-
-                  {hasLlmConfig && hasAiEdges && unanalyzedCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        void analyzeAiGraph('full');
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-[12.5px] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
-                      <span>全量重新 AI 挖掘</span>
-                    </button>
-                  )}
-
-                  <div className="my-1 border-t border-[var(--border-hairline)]" />
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      onOpenSettings();
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-[12.5px] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-                  >
-                    <Settings className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
-                    <span>模型与 API 设置</span>
-                  </button>
-
-                  {token && hasAiEdges && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        void syncGraphToGist();
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-[12.5px] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-                    >
-                      <CloudUpload className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
-                      <span>同步图谱到 Gist</span>
-                    </button>
-                  )}
-
-                  {hasAiEdges && (
-                    <>
-                      <div className="my-1 border-t border-[var(--border-hairline)]" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMoreMenuOpen(false);
-                          clearAiGraph();
-                        }}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-[12.5px] text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>清除 AI 关系缓存</span>
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+              取消
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Persistent AI Error Banner */}
@@ -1554,10 +1547,12 @@ export const GraphView: React.FC<GraphViewProps> = ({ onSelectRepo, onOpenSettin
         </div>
       </div>
 
-      {/* Right Floating Node Relation Inspector (sits cleanly below two-row top-right command stack) */}
+      {/* Right Floating Node Relation Inspector (sits cleanly below top-right command bar) */}
       {selectedNode && (
         <aside
-          className="absolute right-4 top-[116px] bottom-4 w-[332px] max-w-[calc(100%-2rem)] z-20 rounded-[16px] bg-[var(--bg-surface)]/96 backdrop-blur-md border border-[var(--border-strong)] flex flex-col overflow-hidden animate-modal-in"
+          className={`absolute right-4 bottom-4 w-[332px] max-w-[calc(100%-2rem)] z-20 rounded-[16px] bg-[var(--bg-surface)]/96 backdrop-blur-md border border-[var(--border-strong)] flex flex-col overflow-hidden animate-modal-in ${
+            isAnalyzingGraph ? 'top-[116px]' : 'top-[68px]'
+          }`}
           style={{ boxShadow: 'var(--shadow-drawer)' }}
         >
             {/* Header */}
