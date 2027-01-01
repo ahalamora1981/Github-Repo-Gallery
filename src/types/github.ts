@@ -202,8 +202,53 @@ export interface RateLimitInfo {
 
 export type TrendingPeriod = 'daily' | 'weekly' | 'monthly';
 export type TrendingSource = 'official' | 'new-repos';
-export type ActiveView = 'collections' | 'favorites' | 'my-repos' | 'trending' | 'radar';
+export type ActiveView = 'collections' | 'favorites' | 'my-repos' | 'trending' | 'radar' | 'graph';
 export type SortOption = 'pushed' | 'stars' | 'name';
 export type RepoStatusFilter = 'all' | 'active-90d' | 'stale-1y' | 'archived' | 'has-notes';
 export type ViewMode = 'grid' | 'list';
 export type ThemeMode = 'light' | 'dark';
+
+export interface LlmConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  useServerProxy?: boolean;
+}
+
+export type GraphRelationType =
+  | 'alternative'
+  | 'ecosystem'
+  | 'complementary'
+  | 'evolution'
+  | 'learning'
+  | 'similar_topic'
+  | 'same_owner'
+  | 'note_ref';
+
+export interface GraphEdge {
+  id: string;
+  /** lowercase "owner/repo" */
+  source: string;
+  /** lowercase "owner/repo" */
+  target: string;
+  type: GraphRelationType;
+  /** 1 (weak) to 5 (strong) */
+  strength: number;
+  /** Short label displayed on hover/focus */
+  label: string;
+  /** Concise explanation of the relation */
+  reason: string;
+  origin: 'ai' | 'local';
+  directed?: boolean;
+}
+
+export interface AiGraphSnapshot {
+  version: 1;
+  updatedAt: string;
+  model?: string;
+  /** lowercase "owner/repo" already analyzed by LLM */
+  analyzedRepos: string[];
+  edges: GraphEdge[];
+}
+
+export type GraphMode = 'blended' | 'ai' | 'local';

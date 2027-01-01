@@ -4,6 +4,7 @@ import { AddRepoModal } from './components/AddRepoModal';
 import { AutoClassifyModal } from './components/AutoClassifyModal';
 import { CategoryModal } from './components/CategoryModal';
 import { CommandSearch } from './components/CommandSearch';
+import { GraphView } from './components/GraphView';
 import { HeaderBar } from './components/HeaderBar';
 import { RadarView } from './components/RadarView';
 import { RepoCard } from './components/RepoCard';
@@ -53,6 +54,7 @@ const GalleryAppShell: React.FC = () => {
     repoNotes,
     myRepos,
     watchRules,
+    aiGraph,
     isLoadingData,
   } = useGallery();
 
@@ -195,6 +197,7 @@ const GalleryAppShell: React.FC = () => {
     viewMode === 'list' &&
     activeView !== 'trending' &&
     activeView !== 'radar' &&
+    activeView !== 'graph' &&
     isWideScreen &&
     displayedRepos.length > 0 &&
     !(activeView === 'my-repos' && !token);
@@ -266,6 +269,14 @@ const GalleryAppShell: React.FC = () => {
 
   // Header Title & Subtitle
   const { pageTitle, pageSubtitle } = useMemo(() => {
+    if (activeView === 'graph') {
+      return {
+        pageTitle: '仓库关系图谱',
+        pageSubtitle: aiGraph?.edges.length
+          ? `共 ${collectionRepos.length} 个收藏节点 · 已融合 ${aiGraph.edges.length} 条 AI 语义关系，支持拖拽与聚焦探索`
+          : `共 ${collectionRepos.length} 个收藏节点 · 当前为本地快速图谱，配置模型后可一键 AI 深度挖掘语义关系`,
+      };
+    }
     if (activeView === 'radar') {
       return {
         pageTitle: '更新雷达',
@@ -325,6 +336,8 @@ const GalleryAppShell: React.FC = () => {
     favoriteRepos.length,
     myRepos.length,
     watchRules.length,
+    collectionRepos.length,
+    aiGraph?.edges.length,
     token,
   ]);
 
@@ -376,7 +389,12 @@ const GalleryAppShell: React.FC = () => {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
-        {isSplitListActive && activeSplitRepo ? (
+        {activeView === 'graph' ? (
+          <GraphView
+            onSelectRepo={setDrawerRepo}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        ) : isSplitListActive && activeSplitRepo ? (
           /* Master-Detail Split Layout for Wide-Screen List View (aligned with card grid max width) */
           <div className="flex-1 min-h-0 overflow-hidden px-4 sm:px-8 lg:px-10 xl:px-12 py-4">
             <div className="w-full max-w-[1848px] mx-auto h-full flex rounded-[16px] border border-[var(--border-hairline)] overflow-hidden bg-[var(--bg-surface)]">

@@ -6,6 +6,7 @@ import {
   Flame,
   FolderGit2,
   Leaf,
+  Network,
   Pencil,
   Plus,
   Radar,
@@ -163,6 +164,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
               未连接
             </span>
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onSelectView('graph', null);
+            onCloseMobile();
+          }}
+          className={navItemClass(activeView === 'graph')}
+        >
+          <span className="flex items-center gap-2.5">
+            <Network className="w-4 h-4" />
+            <span>关系图谱</span>
+          </span>
+          <span className="text-[11px] text-[var(--ink-muted)]">Graph</span>
         </button>
 
         <button

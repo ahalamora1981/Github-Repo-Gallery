@@ -1,7 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_CATEGORIES,
+  STARTER_FAVORITE_REPOS,
   STARTER_MANUAL_REPOS,
+  STARTER_PACK_VERSION,
   STARTER_REPO_CACHE,
   STARTER_REPO_CATEGORIES,
 } from '../data/starterRepos';
@@ -11,6 +13,7 @@ import {
   normalizePayload,
   pullGalleryFromGist,
   pushGalleryToGist,
+  pushGraphToGist,
 } from '../services/gistSync';
 import { consumeGitHubOAuthCallback } from '../services/githubOAuth';
 import {
@@ -24,13 +27,16 @@ import {
   subscribeRateLimit,
   unstarRepo,
 } from '../services/githubApi';
+import { analyzeRepoGraphWithLlm, type LlmGraphProgress } from '../services/llmGraphService';
 import { scanWatchRule } from '../services/radarScan';
 import type {
+  AiGraphSnapshot,
   Category,
   CategoryColor,
   GallerySyncPayload,
   GitHubRepo,
   GitHubUser,
+  LlmConfig,
   RateLimitInfo,
   RepoNote,
   SyncConflictState,
@@ -42,14 +48,21 @@ import type {
   WatchSource,
 } from '../types/github';
 import { parseGitHubRepoInput } from '../utils/format';
-import { readRepoCacheFromIdb, writeRepoCacheToIdb } from '../utils/repoCacheDb';
+import {
+  readAiGraphFromIdb,
+  readRepoCacheFromIdb,
+  writeAiGraphToIdb,
+  writeRepoCacheToIdb,
+} from '../utils/repoCacheDb';
 
 const STORAGE_KEYS = {
   token: 'rg_github_token',
   theme: 'rg_theme',
   payload: 'rg_gallery_payload_v1',
+  starterPackVer: 'rg_starter_pack_ver',
   repoCache: 'rg_repo_cache_v1',
   radarResults: 'rg_radar_results_v1',
+  llmConfig: 'rg_llm_config_v1',
   gistId: 'rg_gist_id',
   gistRemoteUpdatedAt: 'rg_gist_remote_updated_at',
   autoSync: 'rg_auto_sync',
@@ -134,25 +147,86 @@ interface GalleryContextValue {
   exportBackupJson: () => string;
   importBackupJson: (jsonText: string) => Promise<void>;
 
+  llmConfig: LlmConfig;
+  saveLlmConfig: (config: LlmConfig) => void;
+  aiGraph: AiGraphSnapshot | null;
+  isAnalyzingGraph: boolean;
+  graphProgress: LlmGraphProgress | null;
+  graphError: string | null;
+  dismissGraphError: () => void;
+  analyzeAiGraph: (mode?: 'incremental' | 'full') => Promise<void>;
+  cancelGraphAnalysis: () => void;
+  clearAiGraph: () => void;
+  syncGraphToGist: () => Promise<void>;
+
   toasts: ToastItem[];
   notify: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
 const GalleryContext = createContext<GalleryContextValue | null>(null);
 
+function loadInitialLlmConfig(): LlmConfig {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.llmConfig);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LlmConfig>;
+      return {
+        baseUrl: typeof parsed.baseUrl === 'string' ? parsed.baseUrl : '',
+        apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
+        model: typeof parsed.model === 'string' ? parsed.model : '',
+        useServerProxy: Boolean(parsed.useServerProxy),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { baseUrl: '', apiKey: '', model: '', useServerProxy: false };
+}
+
 function loadInitialPayload(): GallerySyncPayload {
+  const hasToken = Boolean(localStorage.getItem(STORAGE_KEYS.token));
+  const savedStarterVer = Number(localStorage.getItem(STORAGE_KEYS.starterPackVer) || '0');
+
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.payload);
     if (raw) {
       const parsed = JSON.parse(raw) as GallerySyncPayload;
       if (parsed && Array.isArray(parsed.categories)) {
-        return normalizePayload(parsed);
+        const normalized = normalizePayload(parsed);
+        // When in unauthenticated demo mode and upgrading to a richer starter pack, merge new starter repos smoothly
+        if (!hasToken && savedStarterVer < STARTER_PACK_VERSION) {
+          const mergedManual = Array.from(
+            new Set([...STARTER_MANUAL_REPOS, ...normalized.manualRepos])
+          );
+          const mergedFavs = Array.from(
+            new Set([...STARTER_FAVORITE_REPOS, ...(normalized.favoriteRepos ?? [])])
+          );
+          const mergedRepoCats: Record<string, string[]> = {
+            ...STARTER_REPO_CATEGORIES,
+            ...normalized.repoCategories,
+          };
+          const existingCatIds = new Set(normalized.categories.map((c) => c.id));
+          const mergedCats = [
+            ...normalized.categories,
+            ...DEFAULT_CATEGORIES.filter((c) => !existingCatIds.has(c.id)),
+          ];
+          localStorage.setItem(STORAGE_KEYS.starterPackVer, String(STARTER_PACK_VERSION));
+          return {
+            ...normalized,
+            categories: mergedCats,
+            manualRepos: mergedManual,
+            favoriteRepos: mergedFavs,
+            repoCategories: mergedRepoCats,
+          };
+        }
+        return normalized;
       }
     }
   } catch {
     // fallback to starter payload
   }
 
+  localStorage.setItem(STORAGE_KEYS.starterPackVer, String(STARTER_PACK_VERSION));
   return {
     version: 1,
     updatedAt: new Date().toISOString(),
@@ -161,7 +235,7 @@ function loadInitialPayload(): GallerySyncPayload {
     manualRepos: STARTER_MANUAL_REPOS,
     hiddenRepos: [],
     watchRules: [],
-    favoriteRepos: [],
+    favoriteRepos: STARTER_FAVORITE_REPOS,
     repoNotes: {},
   };
 }
@@ -227,6 +301,12 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(
     () => localStorage.getItem(STORAGE_KEYS.lastSyncedAt)
   );
+  const [llmConfig, setLlmConfig] = useState<LlmConfig>(loadInitialLlmConfig);
+  const [aiGraph, setAiGraph] = useState<AiGraphSnapshot | null>(null);
+  const [isAnalyzingGraph, setIsAnalyzingGraph] = useState(false);
+  const [graphProgress, setGraphProgress] = useState<LlmGraphProgress | null>(null);
+  const [graphError, setGraphError] = useState<string | null>(null);
+  const graphAbortRef = useRef<AbortController | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const dirtyRef = useRef(false);
@@ -243,7 +323,7 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 3400);
+    }, type === 'error' ? 6500 : 3400);
   }, []);
 
   useEffect(() => {
@@ -278,6 +358,19 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       })
       .catch(() => {
         idbHydratedRef.current = true;
+      });
+    readAiGraphFromIdb()
+      .then((storedGraph) => {
+        if (cancelled || !storedGraph) return;
+        setAiGraph((prev) => {
+          if (!prev) return storedGraph;
+          return Date.parse(storedGraph.updatedAt || '0') > Date.parse(prev.updatedAt || '0')
+            ? storedGraph
+            : prev;
+        });
+      })
+      .catch(() => {
+        // ignore
       });
     return () => {
       cancelled = true;
@@ -400,6 +493,17 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
               localStorage.setItem(STORAGE_KEYS.gistRemoteUpdatedAt, remote.remoteUpdatedAt);
               const normalizedRemote = normalizePayload(remote.payload);
               setPayload(normalizedRemote);
+              if (remote.graph) {
+                setAiGraph((prev) => {
+                  const nextGraph =
+                    !prev ||
+                    Date.parse(remote.graph!.updatedAt || '0') >= Date.parse(prev.updatedAt || '0')
+                      ? remote.graph!
+                      : prev;
+                  void writeAiGraphToIdb(nextGraph);
+                  return nextGraph;
+                });
+              }
               dirtyRef.current = false;
               const nowIso = new Date().toISOString();
               setLastSyncedAt(nowIso);
@@ -704,18 +808,39 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           lastRemoteEtagRef.current = remote.etag;
           localStorage.setItem(STORAGE_KEYS.gistRemoteUpdatedAt, remote.remoteUpdatedAt);
           setPayload(normalized);
+          if (remote.graph) {
+            setAiGraph(remote.graph);
+            void writeAiGraphToIdb(remote.graph);
+          }
           dirtyRef.current = false;
           const nowIso = new Date().toISOString();
           setLastSyncedAt(nowIso);
           localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
           setSyncStatus('synced');
           await hydratePayloadRepos(normalized, token);
-          notify('已从私有 Gist 拉取最新配置', 'success');
+          notify(
+            remote.graph
+              ? '已从私有 Gist 拉取最新配置与 AI 知识图谱'
+              : '已从私有 Gist 拉取最新配置',
+            'success'
+          );
           return;
         }
 
         if (mode === 'smart') {
           const remote = await pullGalleryFromGist(token, gistId);
+          if (remote?.graph) {
+            setAiGraph((prev) => {
+              if (
+                !prev ||
+                Date.parse(remote.graph!.updatedAt || '0') > Date.parse(prev.updatedAt || '0')
+              ) {
+                void writeAiGraphToIdb(remote.graph!);
+                return remote.graph!;
+              }
+              return prev;
+            });
+          }
           if (remote && !dirtyRef.current) {
             const remoteTime = Date.parse(remote.payload.updatedAt || '0');
             const localTime = Date.parse(payload.updatedAt || '0');
@@ -1475,6 +1600,157 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [mutatePayload]
   );
 
+  const saveLlmConfig = useCallback(
+    (next: LlmConfig) => {
+      const cleaned: LlmConfig = {
+        baseUrl: next.baseUrl.trim(),
+        apiKey: next.apiKey.trim(),
+        model: next.model.trim(),
+        useServerProxy: Boolean(next.useServerProxy),
+      };
+      setLlmConfig(cleaned);
+      try {
+        localStorage.setItem(STORAGE_KEYS.llmConfig, JSON.stringify(cleaned));
+      } catch {
+        // ignore storage errors
+      }
+      notify('已保存大模型配置（仅存储在本机浏览器）', 'success');
+    },
+    [notify]
+  );
+
+  const pushGraphSnapshotToGist = useCallback(
+    async (snapshot: AiGraphSnapshot, silent = false) => {
+      if (!token) return;
+      try {
+        const saved = await pushGraphToGist(token, snapshot, gistId);
+        setGistId(saved.gistId);
+        localStorage.setItem(STORAGE_KEYS.gistId, saved.gistId);
+        lastRemoteUpdatedAtRef.current = saved.updatedAt;
+        lastRemoteEtagRef.current = saved.etag;
+        localStorage.setItem(STORAGE_KEYS.gistRemoteUpdatedAt, saved.updatedAt);
+        const nowIso = new Date().toISOString();
+        setLastSyncedAt(nowIso);
+        localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
+        if (!silent) {
+          notify('AI 知识图谱已同步至你的私有 Gist', 'success');
+        }
+      } catch (err) {
+        if (!silent) {
+          notify(err instanceof Error ? err.message : '同步知识图谱到 Gist 失败', 'error');
+        }
+      }
+    },
+    [token, gistId, notify]
+  );
+
+  const syncGraphToGist = useCallback(async () => {
+    if (!token) {
+      notify('请先连接 GitHub 账号后再同步图谱至私有 Gist', 'info');
+      return;
+    }
+    if (!aiGraph) {
+      notify('当前还没有 AI 知识图谱数据可同步', 'info');
+      return;
+    }
+    await pushGraphSnapshotToGist(aiGraph, false);
+  }, [token, aiGraph, pushGraphSnapshotToGist, notify]);
+
+  const analyzeAiGraph = useCallback(
+    async (mode: 'incremental' | 'full' = 'incremental') => {
+      if (!llmConfig.baseUrl || !llmConfig.apiKey || !llmConfig.model) {
+        notify('请先在设置中填写大模型的 Base URL、API Key 和 Model', 'info');
+        return;
+      }
+      if (collectionRepos.length < 2) {
+        notify('至少需要 2 个收藏仓库才能分析关系图谱', 'info');
+        return;
+      }
+
+      graphAbortRef.current?.abort();
+      const controller = new AbortController();
+      graphAbortRef.current = controller;
+      setIsAnalyzingGraph(true);
+      setGraphError(null);
+      setGraphProgress({
+        phase: 'preparing',
+        currentStep: 0,
+        totalSteps: 1,
+        discoveredEdges: aiGraph?.edges.length ?? 0,
+        message: '正在准备仓库元数据...',
+      });
+
+      try {
+        const snapshot = await analyzeRepoGraphWithLlm({
+          config: llmConfig,
+          repos: collectionRepos,
+          categories: payload.categories,
+          repoCategories: payload.repoCategories,
+          repoNotes: payload.repoNotes ?? {},
+          existingSnapshot: aiGraph,
+          mode,
+          onProgress: (p) => setGraphProgress(p),
+          signal: controller.signal,
+        });
+
+        setAiGraph(snapshot);
+        setGraphError(null);
+        await writeAiGraphToIdb(snapshot);
+
+        if (token && autoSync) {
+          await pushGraphSnapshotToGist(snapshot, true);
+          notify(
+            `AI 图谱分析完成：发现 ${snapshot.edges.length} 条语义关系，已自动同步至私有 Gist`,
+            'success'
+          );
+        } else {
+          notify(`AI 图谱分析完成：共发现 ${snapshot.edges.length} 条语义关系`, 'success');
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          notify('已取消 AI 图谱分析', 'info');
+        } else {
+          const msg = err instanceof Error ? err.message : 'AI 图谱分析失败';
+          setGraphError(msg);
+          notify(msg, 'error');
+        }
+      } finally {
+        if (graphAbortRef.current === controller) {
+          graphAbortRef.current = null;
+        }
+        setIsAnalyzingGraph(false);
+      }
+    },
+    [
+      llmConfig,
+      collectionRepos,
+      payload.categories,
+      payload.repoCategories,
+      payload.repoNotes,
+      aiGraph,
+      token,
+      autoSync,
+      pushGraphSnapshotToGist,
+      notify,
+    ]
+  );
+
+  const cancelGraphAnalysis = useCallback(() => {
+    graphAbortRef.current?.abort();
+  }, []);
+
+  const dismissGraphError = useCallback(() => {
+    setGraphError(null);
+  }, []);
+
+  const clearAiGraph = useCallback(() => {
+    setAiGraph(null);
+    setGraphProgress(null);
+    setGraphError(null);
+    void writeAiGraphToIdb(null);
+    notify('已清除本地 AI 关系图谱缓存', 'info');
+  }, [notify]);
+
   const exportBackupJson = useCallback(() => {
     return JSON.stringify(payload, null, 2);
   }, [payload]);
@@ -1552,6 +1828,17 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     syncWithGist,
     exportBackupJson,
     importBackupJson,
+    llmConfig,
+    saveLlmConfig,
+    aiGraph,
+    isAnalyzingGraph,
+    graphProgress,
+    graphError,
+    dismissGraphError,
+    analyzeAiGraph,
+    cancelGraphAnalysis,
+    clearAiGraph,
+    syncGraphToGist,
     toasts,
     notify,
   };

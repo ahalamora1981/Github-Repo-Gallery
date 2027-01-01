@@ -29,12 +29,12 @@ function sendJson(res, statusCode, data) {
   res.end(JSON.stringify(data));
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = 1024 * 64) {
   return new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 1024 * 64) {
+      if (raw.length > maxBytes) {
         reject(new Error('Payload too large'));
       }
     });
@@ -47,6 +47,32 @@ function readJsonBody(req) {
     });
     req.on('error', reject);
   });
+}
+
+function isSafeExternalLlmEndpoint(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '::1' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+    /^0\./.test(host)
+  ) {
+    return false;
+  }
+  return /\/chat\/completions$/i.test(parsed.pathname);
 }
 
 function getOAuthEnv() {
@@ -376,6 +402,46 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 500, {
         status: 'error',
         error: err instanceof Error ? err.message : '轮询 GitHub 授权状态异常',
+      });
+    }
+    return;
+  }
+
+  if (pathname === '/api/llm-proxy' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req, 1024 * 512);
+      const endpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
+      const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+      const llmPayload = body.payload;
+
+      if (!endpoint || !isSafeExternalLlmEndpoint(endpoint)) {
+        sendJson(res, 400, {
+          error: '无效或不受支持的模型接口地址（服务端中转仅允许公网 HTTPS /chat/completions 端点）。',
+        });
+        return;
+      }
+      if (!apiKey || !llmPayload || typeof llmPayload !== 'object') {
+        sendJson(res, 400, { error: '缺少必要参数（apiKey / payload）。' });
+        return;
+      }
+
+      const upstreamRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(llmPayload),
+      });
+
+      const responseText = await upstreamRes.text();
+      res.writeHead(upstreamRes.status, {
+        'Content-Type': upstreamRes.headers.get('content-type') || 'application/json; charset=utf-8',
+      });
+      res.end(responseText);
+    } catch (err) {
+      sendJson(res, 502, {
+        error: err instanceof Error ? err.message : '大模型请求转发失败',
       });
     }
     return;

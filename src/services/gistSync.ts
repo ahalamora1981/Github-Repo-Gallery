@@ -1,7 +1,15 @@
-import type { Category, GallerySyncPayload, RepoNote, WatchRule } from '../types/github';
+import type {
+  AiGraphSnapshot,
+  Category,
+  GallerySyncPayload,
+  GraphEdge,
+  RepoNote,
+  WatchRule,
+} from '../types/github';
 
 const API_BASE = 'https://api.github.com';
 const GIST_FILENAME = 'github-repo-gallery-data.json';
+const GIST_GRAPH_FILENAME = 'github-repo-gallery-graph.json';
 const GIST_DESCRIPTION = 'GitHub Repo Gallery 个人分类与收藏同步数据';
 
 interface GistFile {
@@ -24,6 +32,7 @@ export interface PulledGistResult {
   remoteUpdatedAt: string;
   etag: string | null;
   payload: GallerySyncPayload;
+  graph?: AiGraphSnapshot | null;
 }
 
 export interface PushGistResult {
@@ -88,6 +97,47 @@ async function parseGistPayload(gist: GistResponse): Promise<GallerySyncPayload 
   return normalizePayload(parsed);
 }
 
+async function parseGistGraph(gist: GistResponse): Promise<AiGraphSnapshot | null> {
+  const file = gist.files?.[GIST_GRAPH_FILENAME];
+  if (!file) return null;
+
+  try {
+    let rawContent = file.content ?? '';
+    if (file.truncated && file.raw_url) {
+      const rawRes = await fetch(file.raw_url);
+      rawContent = await rawRes.text();
+    }
+    if (!rawContent.trim()) return null;
+    const parsed = JSON.parse(rawContent) as AiGraphSnapshot;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.edges)) {
+      return null;
+    }
+    const validEdges: GraphEdge[] = parsed.edges
+      .filter(
+        (e): e is GraphEdge =>
+          Boolean(e && typeof e.source === 'string' && typeof e.target === 'string' && e.source !== e.target)
+      )
+      .map((e) => ({
+        ...e,
+        source: e.source.toLowerCase(),
+        target: e.target.toLowerCase(),
+        strength: Math.max(1, Math.min(5, Number(e.strength) || 3)),
+        origin: 'ai',
+      }));
+    return {
+      version: 1,
+      updatedAt: parsed.updatedAt ?? new Date().toISOString(),
+      model: typeof parsed.model === 'string' ? parsed.model : undefined,
+      analyzedRepos: Array.isArray(parsed.analyzedRepos)
+        ? Array.from(new Set(parsed.analyzedRepos.map((r) => String(r).toLowerCase())))
+        : [],
+      edges: validEdges,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function pullGalleryFromGist(
   token: string,
   knownGistId?: string | null
@@ -113,12 +163,14 @@ export async function pullGalleryFromGist(
   const gist = (await res.json()) as GistResponse;
   const payload = await parseGistPayload(gist);
   if (!payload) return null;
+  const graph = await parseGistGraph(gist);
 
   return {
     gistId: gist.id,
     remoteUpdatedAt: gist.updated_at,
     etag: res.headers.get('ETag'),
     payload,
+    graph,
   };
 }
 
@@ -158,6 +210,7 @@ export async function checkRemoteGistDiverged(
   if (!payload) {
     return { diverged: false };
   }
+  const graph = await parseGistGraph(gist);
 
   return {
     diverged: true,
@@ -166,7 +219,55 @@ export async function checkRemoteGistDiverged(
       remoteUpdatedAt: gist.updated_at,
       etag: res.headers.get('ETag'),
       payload,
+      graph,
     },
+  };
+}
+
+/**
+ * Writes ONLY the graph file inside the same private Gist so daily config sync stays fast and conflict-free.
+ */
+export async function pushGraphToGist(
+  token: string,
+  snapshot: AiGraphSnapshot,
+  knownGistId?: string | null
+): Promise<PushGistResult> {
+  let gistId = knownGistId ?? null;
+  if (!gistId) {
+    gistId = await findGalleryGistId(token);
+  }
+
+  // Compact JSON keeps hundreds of repos well under 200KB (GitHub inline Gist limit is 1MB)
+  const content = JSON.stringify(snapshot);
+  const body = JSON.stringify({
+    description: GIST_DESCRIPTION,
+    public: false,
+    files: {
+      [GIST_GRAPH_FILENAME]: { content },
+    },
+  });
+
+  const url = gistId ? `${API_BASE}/gists/${gistId}` : `${API_BASE}/gists`;
+  const method = gistId ? 'PATCH' : 'POST';
+
+  const res = await fetch(url, {
+    method,
+    headers: gistHeaders(token),
+    body,
+  });
+
+  if (!res.ok) {
+    if (res.status === 403 || res.status === 404) {
+      throw new Error('写入知识图谱到私有 Gist 失败，请确认 GitHub Token 已开启 gist 写入权限。');
+    }
+    throw new Error(`同步知识图谱到私有 Gist 失败 (${res.status})`);
+  }
+
+  const saved = (await res.json()) as GistResponse;
+  return {
+    gistId: saved.id,
+    updatedAt: saved.updated_at,
+    etag: res.headers.get('ETag'),
   };
 }
 

@@ -100,7 +100,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             </kbd>
           </button>
 
-          {activeView !== 'trending' && activeView !== 'radar' && (
+          {activeView !== 'trending' && activeView !== 'radar' && activeView !== 'graph' && (
             <button
               type="button"
               onClick={refreshGitHubData}
@@ -134,7 +134,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       </div>
 
       {/* Sub-filter strip for Collections and My Repos */}
-      {activeView !== 'trending' && activeView !== 'radar' && (
+      {activeView !== 'trending' && activeView !== 'radar' && activeView !== 'graph' && (
         <div className={`${rowContainerClass} pb-3`}>
           <div className={`${innerWidthClass} flex flex-wrap items-center justify-between gap-2.5`}>
           <div className="flex flex-wrap items-center gap-2">

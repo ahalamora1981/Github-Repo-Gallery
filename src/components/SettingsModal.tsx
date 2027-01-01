@@ -8,12 +8,15 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   Github,
   KeyRound,
   Loader2,
   LogOut,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -26,6 +29,7 @@ import {
   requestGitHubDeviceCode,
   startGitHubOAuthLogin,
 } from '../services/githubOAuth';
+import { testLlmConnection } from '../services/llmGraphService';
 import { useGallery } from '../store/useGalleryStore';
 import { formatRelativeTime } from '../utils/format';
 
@@ -51,8 +55,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     syncWithGist,
     exportBackupJson,
     importBackupJson,
+    llmConfig,
+    saveLlmConfig,
     notify,
   } = useGallery();
+
+  const [llmBaseUrl, setLlmBaseUrl] = useState(llmConfig.baseUrl);
+  const [llmApiKey, setLlmApiKey] = useState(llmConfig.apiKey);
+  const [llmModel, setLlmModel] = useState(llmConfig.model);
+  const [llmUseProxy, setLlmUseProxy] = useState(Boolean(llmConfig.useServerProxy));
+  const [showLlmKey, setShowLlmKey] = useState(false);
+  const [isTestingLlm, setIsTestingLlm] = useState(false);
+  const [justSavedLlm, setJustSavedLlm] = useState(false);
+  const [llmTestResult, setLlmTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      setLlmBaseUrl(llmConfig.baseUrl);
+      setLlmApiKey(llmConfig.apiKey);
+      setLlmModel(llmConfig.model);
+      setLlmUseProxy(Boolean(llmConfig.useServerProxy));
+      setLlmTestResult(null);
+      setJustSavedLlm(false);
+    }
+    wasOpenRef.current = open;
+  }, [open, llmConfig]);
+
+  const hasSavedLlmConfig = Boolean(
+    llmConfig.baseUrl.trim() && llmConfig.apiKey.trim() && llmConfig.model.trim()
+  );
+  const isLlmDirty =
+    llmBaseUrl.trim() !== llmConfig.baseUrl.trim() ||
+    llmApiKey.trim() !== llmConfig.apiKey.trim() ||
+    llmModel.trim() !== llmConfig.model.trim() ||
+    Boolean(llmUseProxy) !== Boolean(llmConfig.useServerProxy);
 
   const [oauthEnabled, setOauthEnabled] = useState<boolean>(() => isGitHubOAuthEnabled());
   const [deviceFlowEnabled, setDeviceFlowEnabled] = useState<boolean>(() =>
@@ -258,6 +295,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     a.click();
     URL.revokeObjectURL(url);
     notify('已导出本地 JSON 备份文件', 'success');
+  };
+
+  const handleSaveLlm = (e: React.FormEvent) => {
+    e.preventDefault();
+    saveLlmConfig({
+      baseUrl: llmBaseUrl,
+      apiKey: llmApiKey,
+      model: llmModel,
+      useServerProxy: llmUseProxy,
+    });
+    setLlmTestResult(null);
+    setJustSavedLlm(true);
+    window.setTimeout(() => setJustSavedLlm(false), 2600);
+  };
+
+  const handleTestLlm = async () => {
+    setIsTestingLlm(true);
+    setLlmTestResult(null);
+    const startedAt = performance.now();
+    try {
+      const reply = await testLlmConnection({
+        baseUrl: llmBaseUrl,
+        apiKey: llmApiKey,
+        model: llmModel,
+        useServerProxy: llmUseProxy,
+      });
+      const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
+      saveLlmConfig({
+        baseUrl: llmBaseUrl,
+        apiKey: llmApiKey,
+        model: llmModel,
+        useServerProxy: llmUseProxy,
+      });
+      setLlmTestResult({
+        ok: true,
+        text: `连接成功（${elapsedMs}ms · 模型回复：${reply.slice(0, 40)}），配置已自动保存`,
+      });
+    } catch (err) {
+      setLlmTestResult({
+        ok: false,
+        text: err instanceof Error ? err.message : '模型连接测试失败',
+      });
+    } finally {
+      setIsTestingLlm(false);
+    }
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -608,99 +690,274 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
 
         <div className="border-t border-[var(--border-hairline)]" />
 
-        {/* Section 2: Private Gist Cloud Sync */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
+        {/* Section 2: Private Gist Cloud Sync (Compact) */}
+        <section className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--ink-primary)]">
               <Cloud className="w-4 h-4 text-[var(--accent)]" />
-              <span>GitHub 私有 Gist 跨设备同步</span>
+              <span>私有 Gist 同步</span>
+              <span className="text-[11.5px] font-normal text-[var(--ink-muted)] hidden sm:inline">
+                分类、收藏与图谱（不含 API Key）
+              </span>
             </div>
-            <label className="inline-flex items-center gap-2 text-[12.5px] text-[var(--ink-secondary)] cursor-pointer select-none">
+            <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ink-secondary)] cursor-pointer select-none shrink-0">
               <input
                 type="checkbox"
                 checked={autoSync}
                 onChange={(e) => setAutoSync(e.target.checked)}
                 className="accent-[var(--accent)]"
               />
-              <span>修改后自动同步</span>
+              <span>自动同步</span>
             </label>
           </div>
 
-          <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed">
-            你的自定义分类和手动收藏的仓库列表会以私有 Gist（仅你自己可见）形式保存，在另一台设备登录同一 GitHub 账号即可自动还原。
-          </p>
-
-          <div className="p-3.5 rounded-[12px] bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ink-muted)]">
-              <span>
-                上次同步：{lastSyncedAt ? formatRelativeTime(lastSyncedAt) : '尚未同步'}
+          <div className="px-3 py-2 rounded-[10px] bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 text-[12px] text-[var(--ink-muted)] min-w-0">
+              <span className="truncate">
+                {lastSyncedAt ? `上次同步：${formatRelativeTime(lastSyncedAt)}` : '尚未同步'}
               </span>
               {gistId && (
                 <a
                   href={`https://gist.github.com/${gistId}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-[var(--accent)] hover:underline inline-flex items-center gap-1 font-mono-code"
+                  className="text-[var(--accent)] hover:underline inline-flex items-center gap-0.5 shrink-0"
                 >
-                  查看私有 Gist <ExternalLink className="w-3 h-3" />
+                  <span>查看</span>
+                  <ExternalLink className="w-3 h-3" />
                 </a>
               )}
             </div>
 
-            {syncError && (
-              <div className="text-[12px] text-[var(--danger)] flex items-start gap-1.5">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <span>{syncError}</span>
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-2 pt-0.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 disabled={!token || syncStatus === 'syncing'}
                 onClick={() => syncWithGist('push')}
-                className="h-8 px-3 rounded-[9px] bg-[var(--accent-soft)] hover:bg-[var(--accent-soft-hover)] text-[var(--accent)] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                className="h-7 px-2.5 rounded-[7px] bg-[var(--accent-soft)] hover:bg-[var(--accent-soft-hover)] text-[var(--accent)] text-[12px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <CloudUpload className="w-3.5 h-3.5" />
-                推送到私有 Gist
+                <span>推送</span>
               </button>
               <button
                 type="button"
                 disabled={!token || syncStatus === 'syncing'}
                 onClick={() => syncWithGist('pull')}
-                className="h-8 px-3 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-secondary)] border border-[var(--border-hairline)] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                className="h-7 px-2.5 rounded-[7px] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-secondary)] border border-[var(--border-hairline)] text-[12px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <CloudDownload className="w-3.5 h-3.5" />
-                从私有 Gist 拉取
+                <span>拉取</span>
               </button>
             </div>
           </div>
+
+          {syncError && (
+            <div className="text-[12px] text-[var(--danger)] flex items-start gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>{syncError}</span>
+            </div>
+          )}
         </section>
 
         <div className="border-t border-[var(--border-hairline)]" />
 
-        {/* Section 3: Local JSON Backup */}
-        <section className="space-y-2.5">
-          <div className="text-[13.5px] font-semibold text-[var(--ink-primary)]">本地备份</div>
-          <p className="text-[12.5px] text-[var(--ink-secondary)]">
-            随时将分类与收藏映射导出为 JSON 文件保存，或从历史备份恢复。
-          </p>
-          <div className="flex flex-wrap gap-2 pt-1">
+        {/* Section 3: AI Knowledge Graph LLM Config (BYOK) */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--ink-primary)]">
+              <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+              <span>AI 关系图谱模型配置（BYOK）</span>
+            </div>
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
+              仅存本机浏览器
+            </span>
+          </div>
+
+          {/* Quick presets (Base URL + example model only, never any key) */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11.5px] text-[var(--ink-muted)] mr-0.5">快捷填充：</span>
+            {[
+              { label: 'OpenAI', url: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+              { label: 'DeepSeek', url: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+              {
+                label: 'Gemini',
+                url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+                model: 'gemini-2.5-flash',
+              },
+              { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash' },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  setLlmBaseUrl(preset.url);
+                  if (!llmModel.trim()) setLlmModel(preset.model);
+                }}
+                className="h-6 px-2 rounded-md text-[11.5px] bg-[var(--bg-canvas)] hover:bg-[var(--accent-soft)] text-[var(--ink-secondary)] hover:text-[var(--accent)] border border-[var(--border-hairline)] transition-colors cursor-pointer"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <form onSubmit={handleSaveLlm} className="space-y-2.5">
+            <div>
+              <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1">
+                Base URL
+              </label>
+              <input
+                type="url"
+                value={llmBaseUrl}
+                onChange={(e) => setLlmBaseUrl(e.target.value)}
+                placeholder="https://api.openai.com/v1"
+                className="w-full h-9 px-3 rounded-[9px] bg-[var(--bg-canvas)] border border-[var(--border-hairline)] focus:border-[var(--accent)] text-[13px] font-mono-code text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1">
+                  API Key
+                </label>
+                <div className="flex items-center gap-1.5 h-9 px-2.5 rounded-[9px] bg-[var(--bg-canvas)] border border-[var(--border-hairline)] focus-within:border-[var(--accent)]">
+                  <input
+                    type={showLlmKey ? 'text' : 'password'}
+                    value={llmApiKey}
+                    onChange={(e) => setLlmApiKey(e.target.value)}
+                    placeholder="sk-..."
+                    className="no-focus-ring flex-1 min-w-0 bg-transparent text-[13px] font-mono-code text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLlmKey((v) => !v)}
+                    className="p-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
+                    aria-label={showLlmKey ? '隐藏 API Key' : '显示 API Key'}
+                  >
+                    {showLlmKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1">
+                  Model
+                </label>
+                <input
+                  type="text"
+                  value={llmModel}
+                  onChange={(e) => setLlmModel(e.target.value)}
+                  placeholder="gpt-4o-mini / deepseek-chat"
+                  className="w-full h-9 px-3 rounded-[9px] bg-[var(--bg-canvas)] border border-[var(--border-hairline)] focus:border-[var(--accent)] text-[13px] font-mono-code text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2 pt-0.5 text-[12px] text-[var(--ink-secondary)] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={llmUseProxy}
+                onChange={(e) => setLlmUseProxy(e.target.checked)}
+                className="accent-[var(--accent)] mt-0.5"
+              />
+              <span>
+                通过应用服务端中转请求（默认关闭，直接浏览器直连；仅当所选服务不支持浏览器 CORS 跨域时勾选）
+              </span>
+            </label>
+
+            {llmTestResult && (
+              <div
+                className={`p-3 rounded-[10px] text-[12.5px] flex items-start gap-2 border ${
+                  llmTestResult.ok
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/35 text-[var(--accent)] font-medium'
+                    : 'bg-[var(--danger-soft)] border-[var(--danger)]/35 text-[var(--danger)]'
+                }`}
+              >
+                {llmTestResult.ok ? (
+                  <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span className="leading-relaxed">{llmTestResult.text}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={!isLlmDirty && hasSavedLlmConfig}
+                className={`h-8 px-3.5 rounded-[9px] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  !isLlmDirty && hasSavedLlmConfig
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30 cursor-default'
+                    : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)]'
+                }`}
+              >
+                {!isLlmDirty && hasSavedLlmConfig && <Check className="w-3.5 h-3.5" />}
+                <span>
+                  {justSavedLlm
+                    ? '已保存'
+                    : !isLlmDirty && hasSavedLlmConfig
+                      ? '已保存配置'
+                      : '保存模型配置'}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={isTestingLlm || !llmBaseUrl.trim() || !llmApiKey.trim() || !llmModel.trim()}
+                onClick={handleTestLlm}
+                className={`h-8 px-3 rounded-[9px] border text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
+                  llmTestResult?.ok
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                    : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] border-[var(--border-hairline)]'
+                }`}
+              >
+                {isTestingLlm ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : llmTestResult?.ok ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : null}
+                <span>
+                  {isTestingLlm ? '测试中...' : llmTestResult?.ok ? '连接正常 · 重新测试' : '测试连接'}
+                </span>
+              </button>
+
+              {isLlmDirty ? (
+                <span className="text-[11.5px] text-amber-600 dark:text-amber-400">
+                  • 有未保存更改
+                </span>
+              ) : justSavedLlm ? (
+                <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--accent)] font-medium">
+                  <Check className="w-3 h-3" />
+                  已保存至本机
+                </span>
+              ) : null}
+            </div>
+          </form>
+        </section>
+
+        <div className="border-t border-[var(--border-hairline)]" />
+
+        {/* Section 4: Local JSON Backup (Compact) */}
+        <section className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-[13px] font-semibold text-[var(--ink-primary)]">本地 JSON 备份</div>
+            <div className="text-[11.5px] text-[var(--ink-muted)]">导出或恢复分类与收藏配置</div>
+          </div>
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={handleExport}
-              className="h-8 px-3 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] border border-[var(--border-hairline)] text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-7 px-2.5 rounded-[7px] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] border border-[var(--border-hairline)] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              导出 JSON 备份
+              <span>导出</span>
             </button>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="h-8 px-3 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] border border-[var(--border-hairline)] text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-7 px-2.5 rounded-[7px] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] border border-[var(--border-hairline)] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
-              导入 JSON 备份
+              <span>导入</span>
             </button>
             <input
               ref={fileInputRef}
