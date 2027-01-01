@@ -5,7 +5,13 @@ import {
   STARTER_REPO_CACHE,
   STARTER_REPO_CATEGORIES,
 } from '../data/starterRepos';
-import { pullGalleryFromGist, pushGalleryToGist } from '../services/gistSync';
+import {
+  checkRemoteGistDiverged,
+  mergeGalleryPayloads,
+  normalizePayload,
+  pullGalleryFromGist,
+  pushGalleryToGist,
+} from '../services/gistSync';
 import { consumeGitHubOAuthCallback } from '../services/githubOAuth';
 import {
   fetchCurrentUser,
@@ -26,12 +32,17 @@ import type {
   GitHubRepo,
   GitHubUser,
   RateLimitInfo,
+  RepoNote,
+  SyncConflictState,
   ThemeMode,
   WatchRepoScanResult,
   WatchRule,
+  WatchRuleFilters,
+  WatchScanMode,
   WatchSource,
 } from '../types/github';
 import { parseGitHubRepoInput } from '../utils/format';
+import { readRepoCacheFromIdb, writeRepoCacheToIdb } from '../utils/repoCacheDb';
 
 const STORAGE_KEYS = {
   token: 'rg_github_token',
@@ -40,6 +51,7 @@ const STORAGE_KEYS = {
   repoCache: 'rg_repo_cache_v1',
   radarResults: 'rg_radar_results_v1',
   gistId: 'rg_gist_id',
+  gistRemoteUpdatedAt: 'rg_gist_remote_updated_at',
   autoSync: 'rg_auto_sync',
   lastSyncedAt: 'rg_last_synced_at',
 };
@@ -69,13 +81,16 @@ interface GalleryContextValue {
   favoriteRepos: GitHubRepo[];
   favoriteRepoSet: Set<string>;
   toggleFavoriteRepo: (repo: GitHubRepo) => void;
+  repoNotes: Record<string, RepoNote>;
+  saveRepoNote: (fullName: string, content: string, repo?: GitHubRepo) => void;
   myRepos: GitHubRepo[];
   starredSet: Set<string>;
   isLoadingData: boolean;
   refreshGitHubData: () => Promise<void>;
 
-  addCategory: (name: string, color: CategoryColor) => Category;
-  updateCategory: (id: string, name: string, color: CategoryColor) => void;
+  addCategory: (name: string, color: CategoryColor, matchKeywords?: string[]) => Category;
+  updateCategory: (id: string, name: string, color: CategoryColor, matchKeywords?: string[]) => void;
+  appendCategoryMatchKeywords: (categoryId: string, keywords: string[]) => void;
   deleteCategory: (id: string) => void;
   setRepoCategories: (fullName: string, categoryIds: string[]) => void;
   toggleRepoCategory: (fullName: string, categoryId: string) => void;
@@ -99,7 +114,8 @@ interface GalleryContextValue {
   upsertWatchRule: (
     rawRepoInput: string,
     keywords: string[],
-    sources: WatchSource[]
+    sources: WatchSource[],
+    options?: { filters?: WatchRuleFilters; scanMode?: WatchScanMode }
   ) => Promise<WatchRule>;
   removeWatchRule: (repoFullName: string) => void;
   markWatchRuleSeen: (repoFullName?: string) => void;
@@ -111,6 +127,9 @@ interface GalleryContextValue {
   syncStatus: SyncStatus;
   syncError: string | null;
   lastSyncedAt: string | null;
+  syncConflict: SyncConflictState | null;
+  resolveSyncConflict: (strategy: 'merge' | 'local' | 'remote') => Promise<void>;
+  dismissSyncConflict: () => void;
   syncWithGist: (mode?: 'smart' | 'pull' | 'push') => Promise<void>;
   exportBackupJson: () => string;
   importBackupJson: (jsonText: string) => Promise<void>;
@@ -127,16 +146,7 @@ function loadInitialPayload(): GallerySyncPayload {
     if (raw) {
       const parsed = JSON.parse(raw) as GallerySyncPayload;
       if (parsed && Array.isArray(parsed.categories)) {
-        return {
-          version: 1,
-          updatedAt: parsed.updatedAt ?? new Date().toISOString(),
-          categories: parsed.categories,
-          repoCategories: parsed.repoCategories ?? {},
-          manualRepos: parsed.manualRepos ?? [],
-          hiddenRepos: parsed.hiddenRepos ?? [],
-          watchRules: Array.isArray(parsed.watchRules) ? parsed.watchRules : [],
-          favoriteRepos: Array.isArray(parsed.favoriteRepos) ? parsed.favoriteRepos : [],
-        };
+        return normalizePayload(parsed);
       }
     }
   } catch {
@@ -152,6 +162,7 @@ function loadInitialPayload(): GallerySyncPayload {
     hiddenRepos: [],
     watchRules: [],
     favoriteRepos: [],
+    repoNotes: {},
   };
 }
 
@@ -212,6 +223,7 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncConflict, setSyncConflict] = useState<SyncConflictState | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(
     () => localStorage.getItem(STORAGE_KEYS.lastSyncedAt)
   );
@@ -219,6 +231,10 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const dirtyRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
+  const lastRemoteUpdatedAtRef = useRef<string | null>(
+    localStorage.getItem(STORAGE_KEYS.gistRemoteUpdatedAt)
+  );
+  const lastRemoteEtagRef = useRef<string | null>(null);
   const lastStarCheckAtRef = useRef<number>(0);
   const silentSyncInFlightRef = useRef<boolean>(false);
 
@@ -247,12 +263,53 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [payload]);
 
+  const idbHydratedRef = useRef(false);
+
+  // Hydrate repoCache from IndexedDB on boot (smoothly supporting 2,000+ repos without 5MB localStorage limits)
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.repoCache, JSON.stringify(repoCache));
-    } catch {
-      // storage quota exceeded
-    }
+    let cancelled = false;
+    readRepoCacheFromIdb()
+      .then((stored) => {
+        if (cancelled) return;
+        idbHydratedRef.current = true;
+        if (stored && Object.keys(stored).length > 0) {
+          setRepoCache((prev) => ({ ...STARTER_REPO_CACHE, ...stored, ...prev }));
+        }
+      })
+      .catch(() => {
+        idbHydratedRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      writeRepoCacheToIdb(repoCache)
+        .then((ok) => {
+          if (ok) {
+            // Free bulky legacy localStorage cache once safely stored in IndexedDB
+            try {
+              localStorage.removeItem(STORAGE_KEYS.repoCache);
+            } catch {
+              // ignore
+            }
+          } else {
+            // Fallback for environments where IndexedDB is disabled (e.g. strict private mode)
+            try {
+              localStorage.setItem(STORAGE_KEYS.repoCache, JSON.stringify(repoCache));
+            } catch {
+              // storage quota exceeded
+            }
+          }
+        })
+        .catch(() => {
+          // ignore
+        });
+    }, 450);
+
+    return () => window.clearTimeout(timer);
   }, [repoCache]);
 
   useEffect(() => {
@@ -338,25 +395,29 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (remote) {
               setGistId(remote.gistId);
               localStorage.setItem(STORAGE_KEYS.gistId, remote.gistId);
-              setPayload({
-                ...remote.payload,
-                watchRules: Array.isArray(remote.payload.watchRules) ? remote.payload.watchRules : [],
-                favoriteRepos: Array.isArray(remote.payload.favoriteRepos)
-                  ? remote.payload.favoriteRepos
-                  : [],
-              });
+              lastRemoteUpdatedAtRef.current = remote.remoteUpdatedAt;
+              lastRemoteEtagRef.current = remote.etag;
+              localStorage.setItem(STORAGE_KEYS.gistRemoteUpdatedAt, remote.remoteUpdatedAt);
+              const normalizedRemote = normalizePayload(remote.payload);
+              setPayload(normalizedRemote);
               dirtyRef.current = false;
               const nowIso = new Date().toISOString();
               setLastSyncedAt(nowIso);
               localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
               setSyncStatus('synced');
               setSyncError(null);
-              const watchKeys = (remote.payload.watchRules ?? []).map((w) => w.repoFullName);
-              const favKeys = Array.isArray(remote.payload.favoriteRepos)
-                ? remote.payload.favoriteRepos
-                : [];
+              const watchKeys = (normalizedRemote.watchRules ?? []).map((w) => w.repoFullName);
+              const favKeys = normalizedRemote.favoriteRepos ?? [];
+              const noteKeys = Object.keys(normalizedRemote.repoNotes ?? {});
               await hydrateMissingManualRepos(
-                Array.from(new Set([...(remote.payload.manualRepos ?? []), ...watchKeys, ...favKeys])),
+                Array.from(
+                  new Set([
+                    ...(normalizedRemote.manualRepos ?? []),
+                    ...watchKeys,
+                    ...favKeys,
+                    ...noteKeys,
+                  ])
+                ),
                 activeToken
               );
             } else {
@@ -463,6 +524,162 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [token, isLoadingData, starredRepoKeys, notify]);
 
+  const hydratePayloadRepos = useCallback(
+    async (targetPayload: GallerySyncPayload, activeToken?: string) => {
+      const watchKeys = (targetPayload.watchRules ?? []).map((w) => w.repoFullName);
+      const favKeys = targetPayload.favoriteRepos ?? [];
+      const noteKeys = Object.keys(targetPayload.repoNotes ?? {});
+      await hydrateMissingManualRepos(
+        Array.from(
+          new Set([...(targetPayload.manualRepos ?? []), ...watchKeys, ...favKeys, ...noteKeys])
+        ),
+        activeToken
+      );
+    },
+    [hydrateMissingManualRepos]
+  );
+
+  const safePushPayloadToGist = useCallback(
+    async (
+      activeToken: string,
+      localPayload: GallerySyncPayload,
+      activeGistId: string | null,
+      silent = false
+    ): Promise<'pushed' | 'merged' | 'conflict'> => {
+      if (activeGistId && lastRemoteUpdatedAtRef.current) {
+        const check = await checkRemoteGistDiverged(
+          activeToken,
+          activeGistId,
+          lastRemoteUpdatedAtRef.current,
+          lastRemoteEtagRef.current
+        );
+        if (check.diverged) {
+          const { merged, conflictSummary, hasSubstantiveConflicts } = mergeGalleryPayloads(
+            localPayload,
+            check.remote.payload
+          );
+
+          if (hasSubstantiveConflicts) {
+            setSyncConflict({
+              remoteGistId: check.remote.gistId,
+              remoteUpdatedAt: check.remote.remoteUpdatedAt,
+              remoteEtag: check.remote.etag,
+              remotePayload: check.remote.payload,
+              localPayload,
+              mergedPayload: merged,
+              conflictSummary,
+            });
+            setSyncStatus('idle');
+            notify('检测到其他设备有新改动，请选择如何合并同步', 'info');
+            return 'conflict';
+          }
+
+          // No substantive conflicts -> silently smart-merge and push
+          const savedMerged = await pushGalleryToGist(activeToken, merged, check.remote.gistId);
+          setGistId(savedMerged.gistId);
+          localStorage.setItem(STORAGE_KEYS.gistId, savedMerged.gistId);
+          lastRemoteUpdatedAtRef.current = savedMerged.updatedAt;
+          lastRemoteEtagRef.current = savedMerged.etag;
+          localStorage.setItem(STORAGE_KEYS.gistRemoteUpdatedAt, savedMerged.updatedAt);
+          dirtyRef.current = false;
+          setPayload(merged);
+          const nowIso = new Date().toISOString();
+          setLastSyncedAt(nowIso);
+          localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
+          setSyncStatus('synced');
+          setSyncError(null);
+          await hydratePayloadRepos(merged, activeToken);
+          notify('检测到其他设备的同步变更，已自动智能合并并保存', 'success');
+          return 'merged';
+        }
+      }
+
+      const saved = await pushGalleryToGist(activeToken, localPayload, activeGistId);
+      setGistId(saved.gistId);
+      localStorage.setItem(STORAGE_KEYS.gistId, saved.gistId);
+      lastRemoteUpdatedAtRef.current = saved.updatedAt;
+      lastRemoteEtagRef.current = saved.etag;
+      localStorage.setItem(STORAGE_KEYS.gistRemoteUpdatedAt, saved.updatedAt);
+      dirtyRef.current = false;
+      const nowIso = new Date().toISOString();
+      setLastSyncedAt(nowIso);
+      localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
+      setSyncStatus('synced');
+      setSyncError(null);
+      if (!silent) {
+        notify('分类与收藏已同步至你的私有 Gist', 'success');
+      }
+      return 'pushed';
+    },
+    [hydratePayloadRepos, notify]
+  );
+
+  const resolveSyncConflict = useCallback(
+    async (strategy: 'merge' | 'local' | 'remote') => {
+      if (!syncConflict || !token) return;
+      const conflict = syncConflict;
+      setSyncStatus('syncing');
+      setSyncError(null);
+
+      try {
+        if (strategy === 'remote') {
+          const normalized = normalizePayload(conflict.remotePayload);
+          setGistId(conflict.remoteGistId);
+          localStorage.setItem(STORAGE_KEYS.gistId, conflict.remoteGistId);
+          lastRemoteUpdatedAtRef.current = conflict.remoteUpdatedAt;
+          lastRemoteEtagRef.current = conflict.remoteEtag ?? null;
+          localStorage.setItem(STORAGE_KEYS.gistRemoteUpdatedAt, conflict.remoteUpdatedAt);
+          dirtyRef.current = false;
+          setPayload(normalized);
+          const nowIso = new Date().toISOString();
+          setLastSyncedAt(nowIso);
+          localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
+          setSyncStatus('synced');
+          setSyncConflict(null);
+          await hydratePayloadRepos(normalized, token);
+          notify('已采用云端私有 Gist 数据覆盖本机', 'success');
+          return;
+        }
+
+        const nextToPush =
+          strategy === 'merge'
+            ? { ...conflict.mergedPayload, updatedAt: new Date().toISOString() }
+            : { ...conflict.localPayload, updatedAt: new Date().toISOString() };
+
+        const saved = await pushGalleryToGist(token, nextToPush, conflict.remoteGistId);
+        setGistId(saved.gistId);
+        localStorage.setItem(STORAGE_KEYS.gistId, saved.gistId);
+        lastRemoteUpdatedAtRef.current = saved.updatedAt;
+        lastRemoteEtagRef.current = saved.etag;
+        localStorage.setItem(STORAGE_KEYS.gistRemoteUpdatedAt, saved.updatedAt);
+        dirtyRef.current = false;
+        setPayload(nextToPush);
+        const nowIso = new Date().toISOString();
+        setLastSyncedAt(nowIso);
+        localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
+        setSyncStatus('synced');
+        setSyncConflict(null);
+        await hydratePayloadRepos(nextToPush, token);
+        notify(
+          strategy === 'merge'
+            ? '已智能合并双方改动并同步至私有 Gist'
+            : '已使用本机数据覆盖云端私有 Gist',
+          'success'
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '解决同步冲突失败';
+        setSyncStatus('error');
+        setSyncError(msg);
+        notify(msg, 'error');
+      }
+    },
+    [syncConflict, token, hydratePayloadRepos, notify]
+  );
+
+  const dismissSyncConflict = useCallback(() => {
+    setSyncConflict(null);
+  }, []);
+
   const syncWithGist = useCallback(
     async (mode: 'smart' | 'pull' | 'push' = 'smart') => {
       if (!token) {
@@ -480,29 +697,20 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
             notify('云端还没有私有 Gist 记录，请先点击「推送到 Gist」初始化', 'info');
             return;
           }
+          const normalized = normalizePayload(remote.payload);
           setGistId(remote.gistId);
           localStorage.setItem(STORAGE_KEYS.gistId, remote.gistId);
-          setPayload({
-            ...remote.payload,
-            watchRules: Array.isArray(remote.payload.watchRules) ? remote.payload.watchRules : [],
-            favoriteRepos: Array.isArray(remote.payload.favoriteRepos)
-              ? remote.payload.favoriteRepos
-              : [],
-          });
+          lastRemoteUpdatedAtRef.current = remote.remoteUpdatedAt;
+          lastRemoteEtagRef.current = remote.etag;
+          localStorage.setItem(STORAGE_KEYS.gistRemoteUpdatedAt, remote.remoteUpdatedAt);
+          setPayload(normalized);
           dirtyRef.current = false;
           const nowIso = new Date().toISOString();
           setLastSyncedAt(nowIso);
           localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
           setSyncStatus('synced');
-          const pullWatchKeys = (remote.payload.watchRules ?? []).map((w) => w.repoFullName);
-          const pullFavKeys = Array.isArray(remote.payload.favoriteRepos)
-            ? remote.payload.favoriteRepos
-            : [];
-          await hydrateMissingManualRepos(
-            Array.from(new Set([...(remote.payload.manualRepos ?? []), ...pullWatchKeys, ...pullFavKeys])),
-            token
-          );
-          notify('已从私有 Gist 拉取最新分类配置', 'success');
+          await hydratePayloadRepos(normalized, token);
+          notify('已从私有 Gist 拉取最新配置', 'success');
           return;
         }
 
@@ -512,44 +720,25 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
             const remoteTime = Date.parse(remote.payload.updatedAt || '0');
             const localTime = Date.parse(payload.updatedAt || '0');
             if (remoteTime > localTime) {
+              const normalized = normalizePayload(remote.payload);
               setGistId(remote.gistId);
               localStorage.setItem(STORAGE_KEYS.gistId, remote.gistId);
-              setPayload({
-                ...remote.payload,
-                watchRules: Array.isArray(remote.payload.watchRules) ? remote.payload.watchRules : [],
-                favoriteRepos: Array.isArray(remote.payload.favoriteRepos)
-                  ? remote.payload.favoriteRepos
-                  : [],
-              });
+              lastRemoteUpdatedAtRef.current = remote.remoteUpdatedAt;
+              lastRemoteEtagRef.current = remote.etag;
+              localStorage.setItem(STORAGE_KEYS.gistRemoteUpdatedAt, remote.remoteUpdatedAt);
+              setPayload(normalized);
               const nowIso = new Date().toISOString();
               setLastSyncedAt(nowIso);
               localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
               setSyncStatus('synced');
-              const smartWatchKeys = (remote.payload.watchRules ?? []).map((w) => w.repoFullName);
-              const smartFavKeys = Array.isArray(remote.payload.favoriteRepos)
-                ? remote.payload.favoriteRepos
-                : [];
-              await hydrateMissingManualRepos(
-                Array.from(
-                  new Set([...(remote.payload.manualRepos ?? []), ...smartWatchKeys, ...smartFavKeys])
-                ),
-                token
-              );
+              await hydratePayloadRepos(normalized, token);
               notify('已从私有 Gist 同步最新数据', 'success');
               return;
             }
           }
         }
 
-        const saved = await pushGalleryToGist(token, payload, gistId);
-        setGistId(saved.gistId);
-        localStorage.setItem(STORAGE_KEYS.gistId, saved.gistId);
-        dirtyRef.current = false;
-        const nowIso = new Date().toISOString();
-        setLastSyncedAt(nowIso);
-        localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
-        setSyncStatus('synced');
-        notify('分类与收藏已同步至你的私有 Gist', 'success');
+        await safePushPayloadToGist(token, payload, gistId, false);
       } catch (err) {
         const msg = err instanceof Error ? err.message : '同步私有 Gist 失败';
         setSyncStatus('error');
@@ -557,33 +746,22 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         notify(msg, 'error');
       }
     },
-    [token, gistId, payload, hydrateMissingManualRepos, notify]
+    [token, gistId, payload, hydratePayloadRepos, safePushPayloadToGist, notify]
   );
 
-  // Debounced auto-sync when payload changes locally
+  // Debounced auto-sync when payload changes locally (with remote divergence check)
   useEffect(() => {
-    if (!token || !autoSync || !dirtyRef.current) return;
+    if (!token || !autoSync || !dirtyRef.current || syncConflict) return;
     if (syncTimerRef.current) {
       window.clearTimeout(syncTimerRef.current);
     }
     syncTimerRef.current = window.setTimeout(() => {
       if (!dirtyRef.current) return;
       setSyncStatus('syncing');
-      pushGalleryToGist(token, payload, gistId)
-        .then((saved) => {
-          setGistId(saved.gistId);
-          localStorage.setItem(STORAGE_KEYS.gistId, saved.gistId);
-          dirtyRef.current = false;
-          const nowIso = new Date().toISOString();
-          setLastSyncedAt(nowIso);
-          localStorage.setItem(STORAGE_KEYS.lastSyncedAt, nowIso);
-          setSyncStatus('synced');
-          setSyncError(null);
-        })
-        .catch((err) => {
-          setSyncStatus('error');
-          setSyncError(err instanceof Error ? err.message : '自动同步失败');
-        });
+      safePushPayloadToGist(token, payload, gistId, true).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err instanceof Error ? err.message : '自动同步失败');
+      });
     }, 1800);
 
     return () => {
@@ -591,7 +769,7 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         window.clearTimeout(syncTimerRef.current);
       }
     };
-  }, [payload, token, autoSync, gistId]);
+  }, [payload, token, autoSync, gistId, syncConflict, safePushPayloadToGist]);
 
   const connectToken = useCallback(
     async (nextToken: string) => {
@@ -614,11 +792,15 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const disconnectToken = useCallback(() => {
     localStorage.removeItem(STORAGE_KEYS.token);
     localStorage.removeItem(STORAGE_KEYS.gistId);
+    localStorage.removeItem(STORAGE_KEYS.gistRemoteUpdatedAt);
+    lastRemoteUpdatedAtRef.current = null;
+    lastRemoteEtagRef.current = null;
     setToken('');
     setUser(null);
     setMyRepos([]);
     setStarredRepoKeys([]);
     setGistId(null);
+    setSyncConflict(null);
     setSyncStatus('idle');
     setSyncError(null);
     notify('已断开 GitHub Token，已切换为本地模式', 'info');
@@ -653,12 +835,16 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [token, payload.manualRepos, loadGitHubAccountData, notify]);
 
   const addCategory = useCallback(
-    (name: string, color: CategoryColor): Category => {
+    (name: string, color: CategoryColor, matchKeywords?: string[]): Category => {
+      const cleanedKeywords = Array.from(
+        new Set((matchKeywords ?? []).map((k) => k.trim().toLowerCase()).filter(Boolean))
+      );
       const cat: Category = {
         id: `cat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
         name: name.trim(),
         color,
         createdAt: new Date().toISOString(),
+        matchKeywords: cleanedKeywords.length > 0 ? cleanedKeywords : undefined,
       };
       mutatePayload((prev) => ({
         ...prev,
@@ -671,16 +857,62 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const updateCategory = useCallback(
-    (id: string, name: string, color: CategoryColor) => {
+    (id: string, name: string, color: CategoryColor, matchKeywords?: string[]) => {
+      const cleanedKeywords =
+        matchKeywords !== undefined
+          ? Array.from(new Set(matchKeywords.map((k) => k.trim().toLowerCase()).filter(Boolean)))
+          : undefined;
       mutatePayload((prev) => ({
         ...prev,
         categories: prev.categories.map((c) =>
-          c.id === id ? { ...c, name: name.trim(), color } : c
+          c.id === id
+            ? {
+                ...c,
+                name: name.trim(),
+                color,
+                matchKeywords:
+                  cleanedKeywords !== undefined
+                    ? cleanedKeywords.length > 0
+                      ? cleanedKeywords
+                      : undefined
+                    : c.matchKeywords,
+              }
+            : c
         ),
       }));
       notify('分类已更新', 'success');
     },
     [mutatePayload, notify]
+  );
+
+  const appendCategoryMatchKeywords = useCallback(
+    (categoryId: string, keywords: string[]) => {
+      const cleaned = Array.from(
+        new Set(keywords.map((k) => k.trim().toLowerCase()).filter(Boolean))
+      );
+      if (cleaned.length === 0) return;
+
+      const targetCat = payload.categories.find((c) => c.id === categoryId);
+      if (!targetCat) return;
+
+      const existingLower = new Set((targetCat.matchKeywords ?? []).map((k) => k.toLowerCase()));
+      const additions = cleaned.filter((k) => !existingLower.has(k));
+      if (additions.length === 0) {
+        notify(`关键词「${cleaned.join(' / ')}」已在「${targetCat.name}」的匹配规则中`, 'info');
+        return;
+      }
+
+      mutatePayload((prev) => ({
+        ...prev,
+        categories: prev.categories.map((c) =>
+          c.id === categoryId
+            ? { ...c, matchKeywords: [...(c.matchKeywords ?? []), ...additions] }
+            : c
+        ),
+      }));
+      notify(`已将「${additions.join('、')}」加入「${targetCat.name}」的自动分类规则`, 'success');
+    },
+    [payload.categories, mutatePayload, notify]
   );
 
   const deleteCategory = useCallback(
@@ -977,6 +1209,32 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [favoriteRepoSet, mutatePayload, notify]
   );
 
+  const repoNotes = useMemo(() => payload.repoNotes ?? {}, [payload.repoNotes]);
+
+  const saveRepoNote = useCallback(
+    (fullName: string, content: string, repo?: GitHubRepo) => {
+      const key = fullName.toLowerCase();
+      const trimmed = content.trim();
+      if (trimmed && repo) {
+        setRepoCache((prev) => (prev[key] ? prev : { ...prev, [key]: repo }));
+      }
+      mutatePayload((prev) => {
+        const nextNotes = { ...(prev.repoNotes ?? {}) };
+        if (!trimmed) {
+          delete nextNotes[key];
+        } else {
+          nextNotes[key] = {
+            content,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        return { ...prev, repoNotes: nextNotes };
+      });
+      notify(trimmed ? `已保存 ${fullName} 的个人备注` : `已清空 ${fullName} 的备注`, 'success');
+    },
+    [mutatePayload, notify]
+  );
+
   const getCachedRepo = useCallback(
     (fullName: string) => repoCache[fullName.toLowerCase()],
     [repoCache]
@@ -1006,10 +1264,19 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const scanRadar = useCallback(
     async (targetRepoFullName?: string) => {
+      const manualOnlyCount = targetRepoFullName
+        ? 0
+        : watchRules.filter((r) => r.scanMode === 'manual').length;
       const targets = targetRepoFullName
         ? watchRules.filter((r) => r.repoFullName === targetRepoFullName.toLowerCase())
-        : watchRules;
-      if (targets.length === 0) return;
+        : watchRules.filter((r) => r.scanMode !== 'manual');
+
+      if (targets.length === 0) {
+        if (!targetRepoFullName && manualOnlyCount > 0) {
+          notify('所有追踪仓库均设为「仅手动扫描」，请点击对应卡片右上角的刷新按钮按需扫描', 'info');
+        }
+        return;
+      }
 
       if (targetRepoFullName) {
         setScanningRepoKey(targetRepoFullName.toLowerCase());
@@ -1018,8 +1285,8 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       try {
-        // Scan with bounded concurrency (3) to stay fast yet gentle on GitHub API
-        const concurrency = 3;
+        // Scan with bounded concurrency (2) to stay gentle on GitHub REST & Search API limits
+        const concurrency = 2;
         let idx = 0;
         const updates: Record<string, WatchRepoScanResult> = {};
 
@@ -1027,7 +1294,11 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           while (idx < targets.length) {
             const current = targets[idx];
             idx += 1;
-            const res = await scanWatchRule(current, token || undefined);
+            const res = await scanWatchRule(
+              current,
+              token || undefined,
+              radarResults[current.repoFullName]
+            );
             updates[current.repoFullName] = res;
           }
         };
@@ -1040,7 +1311,12 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         if (!targetRepoFullName) {
           const hitTotal = Object.values(updates).reduce((sum, r) => sum + r.hits.length, 0);
-          notify(`雷达扫描完成：已检查 ${targets.length} 个追踪仓库，发现 ${hitTotal} 条匹配动态`, 'success');
+          const skipSuffix =
+            manualOnlyCount > 0 ? `（已跳过 ${manualOnlyCount} 个仅手动扫描仓库）` : '';
+          notify(
+            `雷达扫描完成：已检查 ${targets.length} 个追踪仓库，发现 ${hitTotal} 条匹配动态${skipSuffix}`,
+            'success'
+          );
         }
       } catch (err) {
         notify(err instanceof Error ? err.message : '雷达扫描失败', 'error');
@@ -1052,14 +1328,15 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
     },
-    [watchRules, token, notify]
+    [watchRules, token, radarResults, notify]
   );
 
   const upsertWatchRule = useCallback(
     async (
       rawRepoInput: string,
       keywords: string[],
-      sources: WatchSource[]
+      sources: WatchSource[],
+      options?: { filters?: WatchRuleFilters; scanMode?: WatchScanMode }
     ): Promise<WatchRule> => {
       const parsed = parseGitHubRepoInput(rawRepoInput);
       if (!parsed) {
@@ -1085,12 +1362,29 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const cleanedSources: WatchSource[] =
         sources.length > 0 ? Array.from(new Set(sources)) : ['releases'];
 
+      const normalizedFilters: WatchRuleFilters | undefined = options?.filters
+        ? {
+            mergedPrOnly: Boolean(options.filters.mergedPrOnly) || undefined,
+            ignoreBots: Boolean(options.filters.ignoreBots) || undefined,
+            ignoreDocsChore: Boolean(options.filters.ignoreDocsChore) || undefined,
+          }
+        : undefined;
+      const hasAnyFilter = Boolean(
+        normalizedFilters &&
+          (normalizedFilters.mergedPrOnly ||
+            normalizedFilters.ignoreBots ||
+            normalizedFilters.ignoreDocsChore)
+      );
+      const nextScanMode: WatchScanMode = options?.scanMode === 'manual' ? 'manual' : 'auto';
+
       const existing = watchRules.find((r) => r.repoFullName === key);
       const nextRule: WatchRule = existing
         ? {
             ...existing,
             keywords: cleanedKeywords,
             sources: cleanedSources,
+            filters: hasAnyFilter ? normalizedFilters : undefined,
+            scanMode: nextScanMode,
           }
         : {
             id: `watch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
@@ -1098,6 +1392,8 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
             keywords: cleanedKeywords,
             sources: cleanedSources,
             createdAt: new Date().toISOString(),
+            filters: hasAnyFilter ? normalizedFilters : undefined,
+            scanMode: nextScanMode,
           };
 
       mutatePayload((prev) => {
@@ -1118,7 +1414,7 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       // Immediately run a scan for this watched repo so user sees results right away
       setScanningRepoKey(key);
-      scanWatchRule(nextRule, token || undefined)
+      scanWatchRule(nextRule, token || undefined, radarResults[key])
         .then((res) => {
           setRadarResults((prev) => ({ ...prev, [key]: res }));
         })
@@ -1131,7 +1427,7 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       return nextRule;
     },
-    [repoCache, token, watchRules, mutatePayload, notify]
+    [repoCache, token, watchRules, radarResults, mutatePayload, notify]
   );
 
   const removeWatchRule = useCallback(
@@ -1189,27 +1485,16 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (!parsed || !Array.isArray(parsed.categories)) {
         throw new Error('备份文件格式不正确，缺少 categories 字段。');
       }
-      const nextPayload: GallerySyncPayload = {
-        version: 1,
+      const nextPayload = normalizePayload({
+        ...parsed,
         updatedAt: new Date().toISOString(),
-        categories: parsed.categories,
-        repoCategories: parsed.repoCategories ?? {},
-        manualRepos: parsed.manualRepos ?? [],
-        hiddenRepos: parsed.hiddenRepos ?? [],
-        watchRules: Array.isArray(parsed.watchRules) ? parsed.watchRules : [],
-        favoriteRepos: Array.isArray(parsed.favoriteRepos) ? parsed.favoriteRepos : [],
-      };
+      });
       dirtyRef.current = true;
       setPayload(nextPayload);
-      const watchKeys = (nextPayload.watchRules ?? []).map((w) => w.repoFullName);
-      const favKeys = nextPayload.favoriteRepos ?? [];
-      await hydrateMissingManualRepos(
-        Array.from(new Set([...nextPayload.manualRepos, ...watchKeys, ...favKeys])),
-        token || undefined
-      );
+      await hydratePayloadRepos(nextPayload, token || undefined);
       notify('已导入本地备份数据', 'success');
     },
-    [hydrateMissingManualRepos, token, notify]
+    [hydratePayloadRepos, token, notify]
   );
 
   const value: GalleryContextValue = {
@@ -1227,12 +1512,15 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     favoriteRepos,
     favoriteRepoSet,
     toggleFavoriteRepo,
+    repoNotes,
+    saveRepoNote,
     myRepos,
     starredSet,
     isLoadingData,
     refreshGitHubData,
     addCategory,
     updateCategory,
+    appendCategoryMatchKeywords,
     deleteCategory,
     setRepoCategories,
     toggleRepoCategory,
@@ -1258,6 +1546,9 @@ export const GalleryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     syncStatus,
     syncError,
     lastSyncedAt,
+    syncConflict,
+    resolveSyncConflict,
+    dismissSyncConflict,
     syncWithGist,
     exportBackupJson,
     importBackupJson,

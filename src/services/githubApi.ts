@@ -102,6 +102,85 @@ async function requestJson<T>(
   return { data, response };
 }
 
+interface EtagCacheEntry {
+  etag: string;
+  data: unknown;
+}
+
+const ETAG_CACHE_MAX = 300;
+const etagCache = new Map<string, EtagCacheEntry>();
+
+/**
+ * Conditional GET using ETag / If-None-Match.
+ * GitHub 304 Not Modified responses do NOT consume REST API rate limit quota.
+ */
+async function requestJsonCached<T>(
+  path: string,
+  token?: string
+): Promise<{ data: T; response: Response; notModified: boolean }> {
+  const cacheKey = `${token ? 'auth' : 'anon'}:${path}`;
+  const cached = etagCache.get(cacheKey);
+  const extraHeaders: Record<string, string> = {};
+  if (cached?.etag) {
+    extraHeaders['If-None-Match'] = cached.etag;
+  }
+
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers: buildHeaders(token, extraHeaders),
+  });
+
+  const remaining = response.headers.get('X-RateLimit-Remaining');
+  const limit = response.headers.get('X-RateLimit-Limit');
+  const reset = response.headers.get('X-RateLimit-Reset');
+  if (remaining !== null && limit !== null && reset !== null) {
+    latestRateLimit = {
+      remaining: Number(remaining),
+      limit: Number(limit),
+      resetAt: Number(reset) * 1000,
+    };
+    rateLimitListeners.forEach((fn) => fn(latestRateLimit!));
+  }
+
+  if (response.status === 304 && cached) {
+    return { data: cached.data as T, response, notModified: true };
+  }
+
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const errJson = (await response.json()) as { message?: string };
+      detail = errJson.message ?? '';
+    } catch {
+      // ignore non-json error bodies
+    }
+
+    if (response.status === 401) {
+      throw new GitHubApiError('GitHub Token 无效或已过期，请在设置中重新配置。', 401);
+    }
+    if (response.status === 403 && remaining === '0') {
+      throw new GitHubApiError(
+        'GitHub API 请求次数已达上限。配置个人 Token 可将额度提升至 5,000 次/小时。',
+        403
+      );
+    }
+    if (response.status === 404) {
+      throw new GitHubApiError('未找到该仓库或当前 Token 没有访问权限。', 404);
+    }
+    throw new GitHubApiError(detail || `GitHub 请求失败 (${response.status})`, response.status);
+  }
+
+  const data = (await response.json()) as T;
+  const etag = response.headers.get('ETag');
+  if (etag) {
+    if (etagCache.size >= ETAG_CACHE_MAX) {
+      const oldestKey = etagCache.keys().next().value;
+      if (oldestKey) etagCache.delete(oldestKey);
+    }
+    etagCache.set(cacheKey, { etag, data });
+  }
+  return { data, response, notModified: false };
+}
+
 export async function fetchCurrentUser(token: string): Promise<GitHubUser> {
   const { data } = await requestJson<GitHubUser>('/user', token);
   return data;
@@ -406,7 +485,7 @@ export async function fetchRepoReleases(
   token?: string,
   perPage = 8
 ): Promise<GitHubRelease[]> {
-  const { data } = await requestJson<GitHubRelease[]>(
+  const { data } = await requestJsonCached<GitHubRelease[]>(
     `/repos/${owner}/${repo}/releases?per_page=${perPage}`,
     token
   );
@@ -419,7 +498,7 @@ export async function fetchRepoCommits(
   token?: string,
   perPage = 15
 ): Promise<GitHubCommit[]> {
-  const { data } = await requestJson<GitHubCommit[]>(
+  const { data } = await requestJsonCached<GitHubCommit[]>(
     `/repos/${owner}/${repo}/commits?per_page=${perPage}`,
     token
   );
@@ -432,7 +511,7 @@ export async function fetchRepoPullRequests(
   token?: string,
   perPage = 30
 ): Promise<GitHubPullRequest[]> {
-  const { data } = await requestJson<GitHubPullRequest[]>(
+  const { data } = await requestJsonCached<GitHubPullRequest[]>(
     `/repos/${owner}/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=${perPage}`,
     token
   );
@@ -444,32 +523,69 @@ interface SearchIssuesResponse {
   items: GitHubPullRequest[];
 }
 
+const PR_SEARCH_CACHE_TTL_MS = 2 * 60 * 1000;
+const prSearchCache = new Map<string, { expiresAt: number; items: GitHubPullRequest[] }>();
+
+// Serialized throttle queue for GitHub Search API (30 req/min authenticated, 10 req/min anonymous)
+let searchQueueTail: Promise<void> = Promise.resolve();
+let lastSearchRequestAt = 0;
+
+async function runThrottledSearch<T>(fn: () => Promise<T>, hasToken: boolean): Promise<T> {
+  const minSpacingMs = hasToken ? 1100 : 2500;
+  const slot = searchQueueTail.then(async () => {
+    const elapsed = Date.now() - lastSearchRequestAt;
+    if (elapsed < minSpacingMs) {
+      await new Promise((resolve) => window.setTimeout(resolve, minSpacingMs - elapsed));
+    }
+    lastSearchRequestAt = Date.now();
+  });
+  searchQueueTail = slot.catch(() => undefined);
+  await slot;
+  return fn();
+}
+
 export async function searchRepoPullRequests(
   owner: string,
   repo: string,
   keywords: string[],
   token?: string,
-  perPage = 12
+  perPage = 12,
+  mergedOnly = false
 ): Promise<GitHubPullRequest[]> {
   const cleaned = keywords.map((k) => k.trim()).filter(Boolean).slice(0, 6);
   if (cleaned.length === 0) {
     return fetchRepoPullRequests(owner, repo, token, perPage);
   }
 
+  const cacheKey = `${owner.toLowerCase()}/${repo.toLowerCase()}|${cleaned.map((k) => k.toLowerCase()).sort().join(',')}|${mergedOnly ? 'm' : 'a'}|${perPage}|${token ? 'auth' : 'anon'}`;
+  const cached = prSearchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.items;
+  }
+
   const termExpr =
     cleaned.length === 1
       ? `"${cleaned[0].replace(/"/g, '')}"`
       : `(${cleaned.map((k) => `"${k.replace(/"/g, '')}"`).join(' OR ')})`;
-  const query = `repo:${owner}/${repo} is:pr ${termExpr}`;
+  const mergedClause = mergedOnly ? ' is:merged' : '';
+  const query = `repo:${owner}/${repo} is:pr${mergedClause} ${termExpr}`;
 
   try {
-    const { data } = await requestJson<SearchIssuesResponse>(
-      `/search/issues?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=${perPage}`,
-      token
+    const { data } = await runThrottledSearch(
+      () =>
+        requestJson<SearchIssuesResponse>(
+          `/search/issues?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=${perPage}`,
+          token
+        ),
+      Boolean(token?.trim())
     );
+    prSearchCache.set(cacheKey, {
+      expiresAt: Date.now() + PR_SEARCH_CACHE_TTL_MS,
+      items: data.items,
+    });
     return data.items;
   } catch {
-    // Fallback to recent PR list if Search API rate limit (30/min) is temporarily hit
+    // Fallback to ETag-cached recent PR list if Search API rate limit (30/min) is temporarily hit
     return fetchRepoPullRequests(owner, repo, token, 30);
   }
 }

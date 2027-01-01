@@ -7,6 +7,7 @@ import {
   Globe,
   Lock,
   Star,
+  StickyNote,
 } from 'lucide-react';
 import type { Category, GitHubRepo, ViewMode } from '../types/github';
 import {
@@ -27,6 +28,7 @@ interface RepoCardProps {
   compactSplit?: boolean;
   isFavorite?: boolean;
   onToggleFavorite?: (repo: GitHubRepo) => void;
+  notePreview?: string;
   actionSlot?: React.ReactNode;
 }
 
@@ -41,6 +43,7 @@ export const RepoCard: React.FC<RepoCardProps> = ({
   compactSplit = false,
   isFavorite = false,
   onToggleFavorite,
+  notePreview,
   actionSlot,
 }) => {
   const assignedCategories = React.useMemo(
@@ -147,6 +150,14 @@ export const RepoCard: React.FC<RepoCardProps> = ({
                     <Star className="w-3 h-3" />
                     {formatCompactNumber(repo.stargazers_count)}
                   </span>
+                  {notePreview && (
+                    <span
+                      className="inline-flex items-center gap-0.5 text-[var(--accent)] shrink-0"
+                      title={`个人备注：${notePreview.slice(0, 120)}`}
+                    >
+                      <StickyNote className="w-3 h-3" />
+                    </span>
+                  )}
                   {showVisibility && (
                     <span className="inline-flex items-center gap-0.5">
                       {repo.private ? <Lock className="w-2.5 h-2.5" /> : <Globe className="w-2.5 h-2.5" />}
@@ -257,6 +268,15 @@ export const RepoCard: React.FC<RepoCardProps> = ({
             <Star className="w-3.5 h-3.5" />
             {formatCompactNumber(repo.stargazers_count)}
           </span>
+          {notePreview && (
+            <span
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent)] text-[11px]"
+              title={`个人备注：${notePreview.slice(0, 140)}`}
+            >
+              <StickyNote className="w-3 h-3" />
+              <span>备注</span>
+            </span>
+          )}
           <span className="inline-flex items-center gap-1">
             <Clock className="w-3.5 h-3.5" />
             {formatRelativeTime(repo.pushed_at)}
@@ -426,6 +446,14 @@ export const RepoCard: React.FC<RepoCardProps> = ({
             <Star className="w-3.5 h-3.5" />
             {formatCompactNumber(repo.stargazers_count)}
           </span>
+          {notePreview && (
+            <span
+              className="inline-flex items-center gap-1 text-[var(--accent)] shrink-0"
+              title={`个人备注：${notePreview.slice(0, 140)}`}
+            >
+              <StickyNote className="w-3.5 h-3.5" />
+            </span>
+          )}
           {showVisibility && (
             <span className="inline-flex items-center gap-1 font-mono-code shrink-0">
               <GitFork className="w-3.5 h-3.5" />

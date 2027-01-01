@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Plus, Sparkles, X } from 'lucide-react';
 import { useGallery } from '../store/useGalleryStore';
-import type { Category } from '../types/github';
-import { buildAutoClassifyPlan } from '../utils/autoClassify';
+import type { Category, GitHubRepo } from '../types/github';
+import { buildAutoClassifyPlan, extractFeedbackTerms } from '../utils/autoClassify';
 import { CATEGORY_PALETTE } from '../utils/format';
 
 interface AutoClassifyModalProps {
@@ -16,6 +16,7 @@ export const AutoClassifyModal: React.FC<AutoClassifyModalProps> = ({ open, onCl
     collectionRepos,
     repoCategories,
     applyBatchClassification,
+    appendCategoryMatchKeywords,
     token,
     autoSync,
   } = useGallery();
@@ -25,6 +26,11 @@ export const AutoClassifyModal: React.FC<AutoClassifyModalProps> = ({ open, onCl
   const [selectedMap, setSelectedMap] = useState<Record<string, boolean>>({});
   const [overrides, setOverrides] = useState<Record<string, string[]>>({});
   const [editingRepoKey, setEditingRepoKey] = useState<string | null>(null);
+  const [feedbackHints, setFeedbackHints] = useState<
+    Record<string, { catId: string; terms: string[] }>
+  >({});
+  const [learnedFeedbackKeys, setLearnedFeedbackKeys] = useState<Record<string, boolean>>({});
+  const [pendingRuleKeywords, setPendingRuleKeywords] = useState<Record<string, string[]>>({});
 
   const uncategorizedRepos = useMemo(
     () =>
@@ -53,6 +59,9 @@ export const AutoClassifyModal: React.FC<AutoClassifyModalProps> = ({ open, onCl
     setOverrides(nextOverrides);
     setFilterCatId('all');
     setEditingRepoKey(null);
+    setFeedbackHints({});
+    setLearnedFeedbackKeys({});
+    setPendingRuleKeywords({});
   }, [open, includeMissingDefaults, plan.suggestions]);
 
   useEffect(() => {
@@ -71,6 +80,11 @@ export const AutoClassifyModal: React.FC<AutoClassifyModalProps> = ({ open, onCl
     }
     return map;
   }, [plan.effectiveCategories]);
+
+  const existingCategoryIdSet = useMemo(
+    () => new Set(categories.map((c) => c.id)),
+    [categories]
+  );
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -122,16 +136,44 @@ export const AutoClassifyModal: React.FC<AutoClassifyModalProps> = ({ open, onCl
     });
   };
 
-  const handleToggleRepoCategory = (repoKey: string, catId: string) => {
-    setOverrides((prev) => {
-      const current = prev[repoKey] ?? [];
-      const exists = current.includes(catId);
-      const next = exists ? current.filter((c) => c !== catId) : [...current, catId];
-      if (next.length > 0) {
-        setSelectedMap((s) => ({ ...s, [repoKey]: true }));
+  const handleToggleRepoCategory = (
+    repo: GitHubRepo,
+    originalCatIds: string[],
+    catId: string
+  ) => {
+    const repoKey = repo.full_name.toLowerCase();
+    const current = overrides[repoKey] ?? originalCatIds;
+    const exists = current.includes(catId);
+    const next = exists ? current.filter((c) => c !== catId) : [...current, catId];
+
+    setOverrides((prev) => ({ ...prev, [repoKey]: next }));
+    if (next.length > 0) {
+      setSelectedMap((s) => ({ ...s, [repoKey]: true }));
+    }
+
+    // If user added a category that wasn't originally suggested, offer one-click keyword feedback
+    if (!exists && !originalCatIds.includes(catId)) {
+      const terms = extractFeedbackTerms(repo);
+      if (terms.length > 0) {
+        setFeedbackHints((prev) => ({ ...prev, [repoKey]: { catId, terms } }));
       }
-      return { ...prev, [repoKey]: next };
-    });
+    }
+  };
+
+  const handleLearnKeyword = (repoKey: string, catId: string, term: string) => {
+    const feedbackKey = `${repoKey}|${catId}|${term}`;
+    if (learnedFeedbackKeys[feedbackKey]) return;
+    setLearnedFeedbackKeys((prev) => ({ ...prev, [feedbackKey]: true }));
+
+    if (existingCategoryIdSet.has(catId)) {
+      appendCategoryMatchKeywords(catId, [term]);
+    } else {
+      // Missing default category will be created on Apply; attach keyword to it
+      setPendingRuleKeywords((prev) => ({
+        ...prev,
+        [catId]: Array.from(new Set([...(prev[catId] ?? []), term])),
+      }));
+    }
   };
 
   const handleApply = () => {
@@ -148,9 +190,16 @@ export const AutoClassifyModal: React.FC<AutoClassifyModalProps> = ({ open, onCl
     }
 
     const categoriesToAdd = includeMissingDefaults
-      ? plan.missingDefaultCategories.filter(
-          (cat) => usedCategoryIds.has(cat.id) || plan.missingDefaultCategories.length > 0
-        )
+      ? plan.missingDefaultCategories
+          .filter((cat) => usedCategoryIds.has(cat.id) || plan.missingDefaultCategories.length > 0)
+          .map((cat) => {
+            const extraTerms = pendingRuleKeywords[cat.id];
+            if (!extraTerms || extraTerms.length === 0) return cat;
+            return {
+              ...cat,
+              matchKeywords: Array.from(new Set([...(cat.matchKeywords ?? []), ...extraTerms])),
+            };
+          })
       : [];
 
     applyBatchClassification(categoriesToAdd, assignments);
@@ -355,7 +404,7 @@ export const AutoClassifyModal: React.FC<AutoClassifyModalProps> = ({ open, onCl
                             <span>{cat.name}</span>
                             <button
                               type="button"
-                              onClick={() => handleToggleRepoCategory(key, cid)}
+                              onClick={() => handleToggleRepoCategory(item.repo, item.categoryIds, cid)}
                               aria-label={`移除 ${cat.name}`}
                               className="hover:opacity-70 cursor-pointer"
                             >
@@ -384,7 +433,7 @@ export const AutoClassifyModal: React.FC<AutoClassifyModalProps> = ({ open, onCl
                             <button
                               key={cat.id}
                               type="button"
-                              onClick={() => handleToggleRepoCategory(key, cat.id)}
+                              onClick={() => handleToggleRepoCategory(item.repo, item.categoryIds, cat.id)}
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] border transition-colors cursor-pointer"
                               style={
                                 active
@@ -414,6 +463,37 @@ export const AutoClassifyModal: React.FC<AutoClassifyModalProps> = ({ open, onCl
                         })}
                       </div>
                     )}
+
+                    {feedbackHints[key] && (() => {
+                      const hint = feedbackHints[key];
+                      const targetCat = categoryById.get(hint.catId);
+                      if (!targetCat || !assignedIds.includes(hint.catId)) return null;
+                      return (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--ink-muted)]">
+                          <span>反哺规则到「{targetCat.name}」：</span>
+                          {hint.terms.map((term) => {
+                            const fKey = `${key}|${hint.catId}|${term}`;
+                            const learned = Boolean(learnedFeedbackKeys[fKey]);
+                            return (
+                              <button
+                                key={term}
+                                type="button"
+                                disabled={learned}
+                                onClick={() => handleLearnKeyword(key, hint.catId, term)}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border transition-colors ${
+                                  learned
+                                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-transparent cursor-default'
+                                    : 'bg-[var(--bg-surface)] hover:bg-[var(--accent-soft)] text-[var(--ink-secondary)] hover:text-[var(--accent)] border-[var(--border-hairline)] cursor-pointer'
+                                }`}
+                              >
+                                {learned ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                                <span>{term}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               );

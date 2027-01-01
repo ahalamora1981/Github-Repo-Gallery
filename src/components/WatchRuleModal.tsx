@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Loader2, Plus, Radar, Trash2, X } from 'lucide-react';
 import { useGallery } from '../store/useGalleryStore';
-import type { WatchRule, WatchSource } from '../types/github';
+import type { WatchRule, WatchRuleFilters, WatchScanMode, WatchSource } from '../types/github';
 
 interface WatchRuleModalProps {
   open: boolean;
@@ -32,6 +32,12 @@ export const WatchRuleModal: React.FC<WatchRuleModalProps> = ({
   const [keywordInput, setKeywordInput] = useState('');
   const [keywords, setKeywords] = useState<string[]>([]);
   const [sources, setSources] = useState<WatchSource[]>(['releases', 'prs']);
+  const [filters, setFilters] = useState<WatchRuleFilters>({
+    mergedPrOnly: false,
+    ignoreBots: true,
+    ignoreDocsChore: false,
+  });
+  const [scanMode, setScanMode] = useState<WatchScanMode>('auto');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -56,14 +62,24 @@ export const WatchRuleModal: React.FC<WatchRuleModalProps> = ({
       if (found) {
         setKeywords(found.keywords);
         setSources(found.sources.length > 0 ? found.sources : ['releases', 'prs']);
+        setFilters({
+          mergedPrOnly: Boolean(found.filters?.mergedPrOnly),
+          ignoreBots: Boolean(found.filters?.ignoreBots),
+          ignoreDocsChore: Boolean(found.filters?.ignoreDocsChore),
+        });
+        setScanMode(found.scanMode === 'manual' ? 'manual' : 'auto');
       } else {
         setKeywords([]);
         setSources(['releases', 'prs']);
+        setFilters({ mergedPrOnly: false, ignoreBots: true, ignoreDocsChore: false });
+        setScanMode('auto');
       }
     } else {
       setRepoInput('');
       setKeywords([]);
       setSources(['releases', 'prs']);
+      setFilters({ mergedPrOnly: false, ignoreBots: true, ignoreDocsChore: false });
+      setScanMode('auto');
     }
   }, [open, initialRepoFullName, watchRules]);
 
@@ -141,7 +157,7 @@ export const WatchRuleModal: React.FC<WatchRuleModalProps> = ({
     setSubmitting(true);
     setError(null);
     try {
-      await upsertWatchRule(repoInput.trim(), finalKeywords, sources);
+      await upsertWatchRule(repoInput.trim(), finalKeywords, sources, { filters, scanMode });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存追踪规则失败');
@@ -229,6 +245,12 @@ export const WatchRuleModal: React.FC<WatchRuleModalProps> = ({
                       if (found) {
                         setKeywords(found.keywords);
                         setSources(found.sources);
+                        setFilters({
+                          mergedPrOnly: Boolean(found.filters?.mergedPrOnly),
+                          ignoreBots: Boolean(found.filters?.ignoreBots),
+                          ignoreDocsChore: Boolean(found.filters?.ignoreDocsChore),
+                        });
+                        setScanMode(found.scanMode === 'manual' ? 'manual' : 'auto');
                       }
                       setShowSuggestions(false);
                     }}
@@ -328,6 +350,72 @@ export const WatchRuleModal: React.FC<WatchRuleModalProps> = ({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Noise Reduction Filters */}
+          <div className="space-y-1.5">
+            <label className="block text-[12.5px] font-medium text-[var(--ink-primary)]">
+              降噪过滤（可选，减少大仓库噪音）
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  { key: 'mergedPrOnly', label: '仅看已合并 PR' },
+                  { key: 'ignoreBots', label: '忽略 Bot 自动提交' },
+                  { key: 'ignoreDocsChore', label: '忽略 docs/chore/ci 杂项' },
+                ] as const
+              ).map((item) => {
+                const checked = Boolean(filters[item.key]);
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() =>
+                      setFilters((prev) => ({ ...prev, [item.key]: !prev[item.key] }))
+                    }
+                    className={`h-8 px-3 rounded-[9px] text-[12px] font-medium border transition-colors cursor-pointer ${
+                      checked
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                        : 'bg-[var(--bg-canvas)] border-[var(--border-hairline)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    {checked ? '✓ ' : ''}
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Scan Strategy */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div>
+              <div className="text-[12.5px] font-medium text-[var(--ink-primary)]">扫描策略</div>
+              <div className="text-[11px] text-[var(--ink-muted)]">
+                低频仓库设为「仅手动」可节省一键全量扫描额度
+              </div>
+            </div>
+            <div className="inline-flex rounded-[9px] bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-hairline)]">
+              {(
+                [
+                  { key: 'auto', label: '参与全量扫描' },
+                  { key: 'manual', label: '仅手动扫描' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setScanMode(opt.key)}
+                  className={`px-2.5 py-1 rounded-[7px] text-[12px] font-medium transition-colors cursor-pointer ${
+                    scanMode === opt.key
+                      ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xs'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
 

@@ -581,6 +581,80 @@ function resolveCategoryIdMap(
   return { missingDefaultCategories, effectiveCategories, idLookup };
 }
 
+const GENERIC_FEEDBACK_TERMS = new Set([
+  'github',
+  'open-source',
+  'opensource',
+  'awesome',
+  'awesome-list',
+  'tool',
+  'tools',
+  'app',
+  'application',
+  'library',
+  'framework',
+  'project',
+  'demo',
+  'example',
+  'examples',
+  'template',
+  'boilerplate',
+  'starter',
+  'cli',
+  'api',
+  'sdk',
+  'web',
+  'dev',
+  'code',
+  'software',
+  'python',
+  'javascript',
+  'typescript',
+  'golang',
+  'go',
+  'rust',
+  'java',
+  'cpp',
+  'nodejs',
+  'node',
+]);
+
+/**
+ * Extract 1-3 distinctive candidate keywords from a repo for rule-feedback learning.
+ */
+export function extractFeedbackTerms(repo: GitHubRepo): string[] {
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+
+  const pushTerm = (raw: string) => {
+    const cleaned = raw.trim().toLowerCase();
+    if (cleaned.length < 2 || cleaned.length > 28) return;
+    if (GENERIC_FEEDBACK_TERMS.has(cleaned)) return;
+    if (/^\d+$/.test(cleaned)) return;
+    if (seen.has(cleaned)) return;
+    seen.add(cleaned);
+    candidates.push(cleaned);
+  };
+
+  for (const topic of repo.topics ?? []) {
+    pushTerm(topic);
+    if (candidates.length >= 4) break;
+  }
+
+  if (candidates.length < 3) {
+    const nameParts = repo.name
+      .toLowerCase()
+      .split(/[-_.\s]+/)
+      .filter((p) => p.length >= 3);
+    for (const part of nameParts) {
+      pushTerm(part);
+      if (candidates.length >= 4) break;
+    }
+  }
+
+  return candidates.slice(0, 3);
+}
+
 function classifySingleRepo(
   repo: GitHubRepo,
   idLookup: Map<string, string>,
@@ -596,7 +670,49 @@ function classifySingleRepo(
       )
     );
 
-  // 1. Curated high-precision match first
+  const topics = (repo.topics ?? []).map((t) => t.toLowerCase());
+  const nameText = `${repo.owner?.login ?? ''} ${repo.name} ${repo.full_name}`.toLowerCase();
+  const descText = (repo.description ?? '').toLowerCase();
+  const lang = (repo.language ?? '').trim();
+
+  // 0. User-defined custom category matchKeywords take highest precedence
+  const userRuleHits: Array<{ id: string; score: number; matched: string[] }> = [];
+  for (const cat of effectiveCategories) {
+    const customTerms = (cat.matchKeywords ?? []).map((k) => k.trim().toLowerCase()).filter(Boolean);
+    if (customTerms.length === 0) continue;
+    let score = 0;
+    const matched: string[] = [];
+    for (const term of customTerms) {
+      if (topics.some((t) => t === term || containsTerm(t, term))) {
+        score += 5;
+        if (matched.length < 3 && !matched.includes(term)) matched.push(term);
+      } else if (containsTerm(nameText, term)) {
+        score += 4.5;
+        if (matched.length < 3 && !matched.includes(term)) matched.push(term);
+      } else if (containsTerm(descText, term)) {
+        score += 3.5;
+        if (matched.length < 3 && !matched.includes(term)) matched.push(term);
+      }
+    }
+    if (score >= 3.5) {
+      userRuleHits.push({ id: cat.id, score, matched });
+    }
+  }
+  if (userRuleHits.length > 0) {
+    userRuleHits.sort((a, b) => b.score - a.score);
+    const chosen = [userRuleHits[0].id];
+    if (userRuleHits.length > 1 && userRuleHits[1].score >= userRuleHits[0].score * 0.7) {
+      chosen.push(userRuleHits[1].id);
+    }
+    return {
+      repo,
+      categoryIds: chosen,
+      reason: `自定义规则：${userRuleHits[0].matched.slice(0, 3).join(' / ')}`,
+      confidence: 'high',
+    };
+  }
+
+  // 1. Curated high-precision match
   const curated = CURATED_REPO_CATEGORIES[repo.full_name.toLowerCase()];
   if (curated) {
     const resolved = mapIds(curated.categories);
@@ -611,11 +727,6 @@ function classifySingleRepo(
   }
 
   // 2. General rule-based multi-signal scoring
-  const topics = (repo.topics ?? []).map((t) => t.toLowerCase());
-  const nameText = `${repo.owner?.login ?? ''} ${repo.name} ${repo.full_name}`.toLowerCase();
-  const descText = (repo.description ?? '').toLowerCase();
-  const lang = (repo.language ?? '').trim();
-
   const scores: Array<{ id: string; score: number; matched: string[] }> = [];
 
   for (const rule of CATEGORY_RULES) {

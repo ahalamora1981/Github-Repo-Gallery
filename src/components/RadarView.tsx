@@ -166,7 +166,13 @@ export const RadarView: React.FC<RadarViewProps> = ({ onSelectRepo, onOpenWatchM
               className="h-8 px-3 rounded-[9px] bg-[var(--accent-soft)] hover:bg-[var(--accent-soft-hover)] text-[var(--accent)] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isScanningRadar ? 'animate-spin' : ''}`} />
-              <span>{isScanningRadar ? '扫描中…' : '立即扫描全部'}</span>
+              <span>
+                {isScanningRadar
+                  ? '扫描中…'
+                  : watchRules.some((r) => r.scanMode === 'manual')
+                    ? `扫描自动追踪 (${watchRules.filter((r) => r.scanMode !== 'manual').length})`
+                    : '立即扫描全部'}
+              </span>
             </button>
           )}
 
@@ -363,6 +369,26 @@ export const RadarView: React.FC<RadarViewProps> = ({ onSelectRepo, onOpenWatchM
                     ) : (
                       <span className="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
                         模式: 全部新版本 / 动态
+                      </span>
+                    )}
+                    {rule.scanMode === 'manual' && (
+                      <span className="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--ink-muted)] border border-[var(--border-hairline)]">
+                        仅手动扫描
+                      </span>
+                    )}
+                    {rule.filters?.mergedPrOnly && (
+                      <span className="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--ink-muted)]">
+                        已合并 PR
+                      </span>
+                    )}
+                    {rule.filters?.ignoreBots && (
+                      <span className="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--ink-muted)]">
+                        去 Bot
+                      </span>
+                    )}
+                    {rule.filters?.ignoreDocsChore && (
+                      <span className="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--ink-muted)]">
+                        去杂项
                       </span>
                     )}
                     <span className="text-[var(--ink-muted)] ml-auto font-mono-code text-[11px]">

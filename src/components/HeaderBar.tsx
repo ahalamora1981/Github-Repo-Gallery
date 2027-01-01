@@ -10,7 +10,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { useGallery } from '../store/useGalleryStore';
-import type { ActiveView, SortOption, ViewMode } from '../types/github';
+import type { ActiveView, RepoStatusFilter, SortOption, ViewMode } from '../types/github';
 import { FilterDropdown } from './FilterDropdown';
 
 interface HeaderBarProps {
@@ -25,6 +25,9 @@ interface HeaderBarProps {
   languages: string[];
   selectedLanguage: string;
   onChangeLanguage: (lang: string) => void;
+  statusFilter: RepoStatusFilter;
+  onChangeStatusFilter: (status: RepoStatusFilter) => void;
+  statusCounts?: { archived: number; stale1y: number; active90d: number; hasNotes: number };
   visibilityFilter?: 'all' | 'public' | 'private';
   onChangeVisibilityFilter?: (v: 'all' | 'public' | 'private') => void;
   onOpenSearch: () => void;
@@ -44,6 +47,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   languages,
   selectedLanguage,
   onChangeLanguage,
+  statusFilter,
+  onChangeStatusFilter,
+  statusCounts,
   visibilityFilter,
   onChangeVisibilityFilter,
   onOpenSearch,
@@ -170,6 +176,39 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             )}
 
             <FilterDropdown
+              ariaLabel="按活跃状态筛选"
+              value={statusFilter}
+              onChange={(val) => onChangeStatusFilter(val as RepoStatusFilter)}
+              options={[
+                { value: 'all', label: '全部状态' },
+                {
+                  value: 'active-90d',
+                  label: statusCounts
+                    ? `近期活跃 · 90 天内 (${statusCounts.active90d})`
+                    : '近期活跃 · 90 天内',
+                },
+                {
+                  value: 'stale-1y',
+                  label: statusCounts
+                    ? `超过 1 年未更新 (${statusCounts.stale1y})`
+                    : '超过 1 年未更新',
+                },
+                {
+                  value: 'archived',
+                  label: statusCounts
+                    ? `已归档 Archived (${statusCounts.archived})`
+                    : '已归档 Archived',
+                },
+                {
+                  value: 'has-notes',
+                  label: statusCounts
+                    ? `有个人备注 (${statusCounts.hasNotes})`
+                    : '有个人备注',
+                },
+              ]}
+            />
+
+            <FilterDropdown
               ariaLabel="排序方式"
               value={sortBy}
               onChange={(val) => onChangeSort(val as SortOption)}
@@ -179,32 +218,47 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 { value: 'name', label: '按名称排序' },
               ]}
             />
+
+            {(selectedLanguage !== 'All' || statusFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeLanguage('All');
+                  onChangeStatusFilter('all');
+                }}
+                className="h-8 px-2.5 rounded-[9px] text-[12px] font-medium text-[var(--accent)] bg-[var(--accent-soft)] hover:bg-[var(--accent-soft-hover)] transition-colors cursor-pointer"
+              >
+                重置筛选
+              </button>
+            )}
           </div>
 
-          <div className="inline-flex rounded-[9px] bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-hairline)]">
+          <div className="inline-flex items-center h-8 rounded-[9px] bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-hairline)]">
             <button
               type="button"
               onClick={() => onChangeViewMode('grid')}
-              className={`p-1.5 rounded-[7px] transition-colors cursor-pointer ${
+              className={`h-full inline-flex items-center justify-center gap-1.5 px-3 rounded-[7px] text-[12.5px] font-medium transition-colors cursor-pointer ${
                 viewMode === 'grid'
-                  ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-2xs'
-                  : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                  ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xs'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
               }`}
               title="画廊卡片视图"
             >
               <LayoutGrid className="w-3.5 h-3.5" />
+              <span>卡片</span>
             </button>
             <button
               type="button"
               onClick={() => onChangeViewMode('list')}
-              className={`p-1.5 rounded-[7px] transition-colors cursor-pointer ${
+              className={`h-full inline-flex items-center justify-center gap-1.5 px-3 rounded-[7px] text-[12.5px] font-medium transition-colors cursor-pointer ${
                 viewMode === 'list'
-                  ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-2xs'
-                  : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                  ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xs'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
               }`}
               title="精简列表视图"
             >
               <List className="w-3.5 h-3.5" />
+              <span>列表</span>
             </button>
           </div>
           </div>

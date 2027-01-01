@@ -7,6 +7,7 @@ import {
   Loader2,
   Search,
   Star,
+  StickyNote,
   Tag,
   X,
 } from 'lucide-react';
@@ -24,9 +25,24 @@ interface CommandSearchProps {
 
 type SearchResultItem =
   | { kind: 'category'; category: Category }
-  | { kind: 'repo'; repo: GitHubRepo; source: '星标' | '收藏' | '我的仓库' }
+  | {
+      kind: 'repo';
+      repo: GitHubRepo;
+      source: '星标' | '收藏' | '我的仓库' | '备注';
+      matchedNoteSnippet?: string;
+    }
   | { kind: 'github-trigger'; query: string }
   | { kind: 'github-repo'; repo: GitHubRepo; alreadySaved: boolean };
+
+function extractNoteMatchSnippet(content: string, query: string): string {
+  const cleaned = content.replace(/[#>*_`~[\]()]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!query) return cleaned.slice(0, 80);
+  const idx = cleaned.toLowerCase().indexOf(query.toLowerCase());
+  if (idx === -1) return cleaned.slice(0, 80);
+  const start = Math.max(0, idx - 24);
+  const end = Math.min(cleaned.length, idx + 76);
+  return `${start > 0 ? '…' : ''}${cleaned.slice(start, end).trim()}${end < cleaned.length ? '…' : ''}`;
+}
 
 export const CommandSearch: React.FC<CommandSearchProps> = ({
   open,
@@ -40,6 +56,8 @@ export const CommandSearch: React.FC<CommandSearchProps> = ({
     collectionRepos,
     favoriteRepos,
     favoriteRepoSet,
+    repoNotes,
+    getCachedRepo,
     myRepos,
     isRepoInGallery,
   } = useGallery();
@@ -119,44 +137,49 @@ export const CommandSearch: React.FC<CommandSearchProps> = ({
       }
     });
 
-    // Deduplicated repos (collections + myRepos)
+    // Deduplicated repos (favorites + collections + myRepos + noted repos)
     const seen = new Set<string>();
-    const matchRepo = (repo: GitHubRepo) => {
-      if (!q) return true;
-      return (
+    const getMatchInfo = (repo: GitHubRepo): { matched: boolean; noteSnippet?: string } => {
+      const noteText = repoNotes[repo.full_name.toLowerCase()]?.content ?? '';
+      if (!q) return { matched: true };
+      const metaMatched =
         repo.full_name.toLowerCase().includes(q) ||
         (repo.description ?? '').toLowerCase().includes(q) ||
         (repo.language ?? '').toLowerCase().includes(q) ||
-        (repo.topics ?? []).some((t) => t.toLowerCase().includes(q))
-      );
+        (repo.topics ?? []).some((t) => t.toLowerCase().includes(q));
+      const noteMatched = Boolean(noteText && noteText.toLowerCase().includes(q));
+      if (!metaMatched && !noteMatched) return { matched: false };
+      return {
+        matched: true,
+        noteSnippet: noteMatched ? extractNoteMatchSnippet(noteText, q) : undefined,
+      };
     };
 
-    favoriteRepos.forEach((repo) => {
+    const pushCandidate = (repo: GitHubRepo, source: '星标' | '收藏' | '我的仓库' | '备注') => {
       const key = repo.full_name.toLowerCase();
-      if (!seen.has(key) && matchRepo(repo)) {
+      if (seen.has(key)) return;
+      const { matched, noteSnippet } = getMatchInfo(repo);
+      if (matched) {
         seen.add(key);
-        items.push({ kind: 'repo', repo, source: '星标' });
+        items.push({ kind: 'repo', repo, source, matchedNoteSnippet: noteSnippet });
       }
-    });
+    };
 
-    collectionRepos.forEach((repo) => {
-      const key = repo.full_name.toLowerCase();
-      if (!seen.has(key) && matchRepo(repo)) {
-        seen.add(key);
-        items.push({ kind: 'repo', repo, source: '收藏' });
-      }
-    });
+    favoriteRepos.forEach((repo) => pushCandidate(repo, '星标'));
+    collectionRepos.forEach((repo) => pushCandidate(repo, '收藏'));
+    myRepos.forEach((repo) => pushCandidate(repo, '我的仓库'));
 
-    myRepos.forEach((repo) => {
-      const key = repo.full_name.toLowerCase();
-      if (!seen.has(key) && matchRepo(repo)) {
-        seen.add(key);
-        items.push({ kind: 'repo', repo, source: '我的仓库' });
+    // Also include any cached repo with a private note (e.g. annotated from Trending/Search)
+    Object.keys(repoNotes).forEach((noteRepoKey) => {
+      if (seen.has(noteRepoKey)) return;
+      const cached = getCachedRepo(noteRepoKey);
+      if (cached) {
+        pushCandidate(cached, '备注');
       }
     });
 
     return items.slice(0, 12);
-  }, [trimmedQuery, categories, favoriteRepos, collectionRepos, myRepos]);
+  }, [trimmedQuery, categories, favoriteRepos, collectionRepos, myRepos, repoNotes, getCachedRepo]);
 
   const results = useMemo<SearchResultItem[]>(() => {
     const items: SearchResultItem[] = [...localResults];
@@ -168,8 +191,9 @@ export const CommandSearch: React.FC<CommandSearchProps> = ({
         const localSeen = new Set(
           localResults
             .filter(
-              (i): i is { kind: 'repo'; repo: GitHubRepo; source: '星标' | '收藏' | '我的仓库' } =>
-                i.kind === 'repo'
+              (
+                i
+              ): i is Extract<SearchResultItem, { kind: 'repo' }> => i.kind === 'repo'
             )
             .map((i) => i.repo.full_name.toLowerCase())
         );
@@ -256,7 +280,7 @@ export const CommandSearch: React.FC<CommandSearchProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索本地仓库、分类，或按回车搜 GitHub 全站..."
+            placeholder="搜索本地仓库、备注、分类，或按回车搜 GitHub 全站..."
             className="no-focus-ring flex-1 bg-transparent text-[14.5px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
           />
           {query && (
@@ -414,20 +438,31 @@ export const CommandSearch: React.FC<CommandSearchProps> = ({
                         {favoriteRepoSet.has(item.repo.full_name.toLowerCase()) && (
                           <Star className="w-3 h-3 fill-amber-400 text-amber-500 shrink-0" />
                         )}
+                        {repoNotes[item.repo.full_name.toLowerCase()]?.content?.trim() && (
+                          <StickyNote className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                        )}
                         <span
                           className={`text-[11px] px-1.5 py-0.5 rounded shrink-0 ${
                             item.source === '星标'
                               ? 'bg-amber-500/12 text-amber-500'
-                              : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
+                              : item.source === '备注'
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
                           }`}
                         >
                           {item.source}
                         </span>
                       </div>
-                      {item.repo.description && (
-                        <div className="text-[12px] text-[var(--ink-secondary)] truncate mt-0.5">
-                          {item.repo.description}
+                      {item.matchedNoteSnippet ? (
+                        <div className="text-[12px] text-[var(--accent)] truncate mt-0.5">
+                          备注命中：{item.matchedNoteSnippet}
                         </div>
+                      ) : (
+                        item.repo.description && (
+                          <div className="text-[12px] text-[var(--ink-secondary)] truncate mt-0.5">
+                            {item.repo.description}
+                          </div>
+                        )
                       )}
                     </div>
                   </div>

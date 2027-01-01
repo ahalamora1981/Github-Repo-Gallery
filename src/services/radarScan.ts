@@ -84,9 +84,51 @@ function isItemUnread(publishedAt: string, lastSeenAt: string | undefined, hasKe
   return Date.now() - pubMs <= 14 * 24 * 60 * 60 * 1000;
 }
 
+const BOT_LOGIN_PATTERNS = [
+  /\[bot\]$/i,
+  /^dependabot/i,
+  /^renovate/i,
+  /^github-actions/i,
+  /^codecov/i,
+  /^pre-commit-ci/i,
+  /^snyk-bot/i,
+  /^mergify/i,
+  /^allcontributors/i,
+  /^release-please/i,
+  /^greenkeeper/i,
+  /^vercel/i,
+  /^netlify/i,
+  /^copilot/i,
+];
+
+function isBotAuthor(login?: string | null, name?: string | null): boolean {
+  const candidates = [login?.trim() ?? '', name?.trim() ?? ''].filter(Boolean);
+  return candidates.some((c) => BOT_LOGIN_PATTERNS.some((re) => re.test(c)));
+}
+
+const DOCS_CHORE_PREFIX_RE =
+  /^(docs?|chore|ci|build|style|test|tests|typo|lint|format|fmt|bump|deps|refactor\(docs\))(\([^)]*\))?!?:\s/i;
+const DOCS_CHORE_TAG_RE =
+  /^\[(docs?|chore|ci|misc|typo|style|skip ci|ci skip|bot)\]/i;
+const DOCS_CHORE_PHRASE_RE =
+  /^(bump\s+\S+\s+from\s+|update\s+readme|fix\s+typo|update\s+changelog|auto[- ]?format)/i;
+
+function isDocsOrChoreTitle(title: string): boolean {
+  const trimmed = title.trim();
+  if (!trimmed) return false;
+  return (
+    DOCS_CHORE_PREFIX_RE.test(trimmed) ||
+    DOCS_CHORE_TAG_RE.test(trimmed) ||
+    DOCS_CHORE_PHRASE_RE.test(trimmed)
+  );
+}
+
+const RELEASE_META_REUSE_MS = 6 * 60 * 60 * 1000;
+
 export async function scanWatchRule(
   rule: WatchRule,
-  token?: string
+  token?: string,
+  existingScan?: WatchRepoScanResult
 ): Promise<WatchRepoScanResult> {
   const checkedAt = new Date().toISOString();
   const [owner, repo] = rule.repoFullName.split('/');
@@ -102,26 +144,37 @@ export async function scanWatchRule(
   const sources = rule.sources.length > 0 ? rule.sources : ['releases'];
   const keywords = rule.keywords.map((k) => k.trim()).filter(Boolean);
   const hasKeywords = keywords.length > 0;
+  const filters = rule.filters ?? {};
 
-  const needReleases = true; // Always fetch latest release for status display
+  const watchReleases = sources.includes('releases');
+  const existingCheckedMs = existingScan?.checkedAt ? Date.parse(existingScan.checkedAt) : 0;
+  const canReuseReleaseMeta =
+    !watchReleases &&
+    Boolean(existingScan?.latestReleaseTag) &&
+    !Number.isNaN(existingCheckedMs) &&
+    Date.now() - existingCheckedMs < RELEASE_META_REUSE_MS;
+
+  const needReleases = watchReleases || !canReuseReleaseMeta;
   const needPrs = sources.includes('prs');
   const needCommits = sources.includes('commits');
 
   const [relRes, prRes, commitRes] = await Promise.allSettled([
-    needReleases ? fetchRepoReleases(owner, repo, token, hasKeywords ? 15 : 8) : Promise.resolve([] as GitHubRelease[]),
+    needReleases
+      ? fetchRepoReleases(owner, repo, token, hasKeywords ? 15 : 8)
+      : Promise.resolve([] as GitHubRelease[]),
     needPrs
       ? hasKeywords
-        ? searchRepoPullRequests(owner, repo, keywords, token, 12)
-        : fetchRepoPullRequests(owner, repo, token, 10)
+        ? searchRepoPullRequests(owner, repo, keywords, token, 15, Boolean(filters.mergedPrOnly))
+        : fetchRepoPullRequests(owner, repo, token, 20)
       : Promise.resolve([] as GitHubPullRequest[]),
     needCommits
-      ? fetchRepoCommits(owner, repo, token, hasKeywords ? 30 : 10)
+      ? fetchRepoCommits(owner, repo, token, hasKeywords ? 30 : 18)
       : Promise.resolve([] as GitHubCommit[]),
   ]);
 
   const errors: string[] = [];
   const releases = relRes.status === 'fulfilled' ? relRes.value : [];
-  if (relRes.status === 'rejected') {
+  if (relRes.status === 'rejected' && watchReleases) {
     errors.push(relRes.reason instanceof Error ? relRes.reason.message : '读取 Releases 失败');
   }
   const prs = prRes.status === 'fulfilled' ? prRes.value : [];
@@ -137,7 +190,7 @@ export async function scanWatchRule(
   const hits: WatchHit[] = [];
 
   // 1. Releases
-  if (sources.includes('releases')) {
+  if (watchReleases) {
     const candidateReleases = hasKeywords ? releases : releases.slice(0, 5);
     for (const rel of candidateReleases) {
       const combined = `${rel.tag_name} ${rel.name ?? ''} ${rel.body ?? ''}`;
@@ -160,9 +213,17 @@ export async function scanWatchRule(
     }
   }
 
-  // 2. Pull Requests
-  if (sources.includes('prs')) {
-    const candidatePrs = hasKeywords ? prs : prs.slice(0, 5);
+  // 2. Pull Requests (with optional noise filters)
+  if (needPrs) {
+    const filteredPrs = prs.filter((pr) => {
+      const mergedAt = pr.merged_at ?? pr.pull_request?.merged_at;
+      if (filters.mergedPrOnly && !mergedAt) return false;
+      if (filters.ignoreBots && isBotAuthor(pr.user?.login)) return false;
+      if (filters.ignoreDocsChore && isDocsOrChoreTitle(pr.title)) return false;
+      return true;
+    });
+
+    const candidatePrs = hasKeywords ? filteredPrs : filteredPrs.slice(0, 6);
     for (const pr of candidatePrs) {
       const combined = `${pr.title} ${pr.body ?? ''}`;
       const matched = hasKeywords ? matchKeywords(combined, keywords) : [];
@@ -187,9 +248,16 @@ export async function scanWatchRule(
     }
   }
 
-  // 3. Commits
-  if (sources.includes('commits')) {
-    const candidateCommits = hasKeywords ? commits : commits.slice(0, 5);
+  // 3. Commits (with optional noise filters)
+  if (needCommits) {
+    const filteredCommits = commits.filter((c) => {
+      const firstLine = (c.commit?.message ?? '').split('\n')[0]?.trim() ?? '';
+      if (filters.ignoreBots && isBotAuthor(c.author?.login, c.commit?.author?.name)) return false;
+      if (filters.ignoreDocsChore && isDocsOrChoreTitle(firstLine)) return false;
+      return true;
+    });
+
+    const candidateCommits = hasKeywords ? filteredCommits : filteredCommits.slice(0, 6);
     for (const c of candidateCommits) {
       const msg = c.commit?.message ?? '';
       const matched = hasKeywords ? matchKeywords(msg, keywords) : [];
@@ -219,9 +287,10 @@ export async function scanWatchRule(
   return {
     repoFullName: rule.repoFullName,
     checkedAt,
-    latestReleaseTag: latestRelease?.tag_name,
-    latestReleaseUrl: latestRelease?.html_url,
-    latestReleaseDate: latestRelease?.published_at,
+    latestReleaseTag: latestRelease?.tag_name ?? (canReuseReleaseMeta ? existingScan?.latestReleaseTag : undefined),
+    latestReleaseUrl: latestRelease?.html_url ?? (canReuseReleaseMeta ? existingScan?.latestReleaseUrl : undefined),
+    latestReleaseDate:
+      latestRelease?.published_at ?? (canReuseReleaseMeta ? existingScan?.latestReleaseDate : undefined),
     hits: hits.slice(0, 20),
     error: hits.length === 0 && errors.length > 0 ? errors[0] : undefined,
   };

@@ -26,17 +26,16 @@ GitHub 原生页面在日常高频使用中往往有几个痛点：
 
 ## 核心功能
 
-### 1. 收藏画廊、我的星标与一键智能分类（Collections, Favorites & Auto-Classify）
-- **完整 Star 同步**：支持拉取最多 **2,000 个 GitHub Stars**，回到页面标签时自动静默增量同步你在 GitHub 上新点的 Star。
-- **我的星标（应用内二次精选）**：在全部收藏之上提供独立于 GitHub 原生 Star 的应用内星标体系；可在任意卡片、列表项、流行榜及详情页右上角一键点亮金色星标，并在侧边栏「我的星标」专属入口集中查看重点项目。
-- **自定义分类与色标**：内置 8 大默认分类（`AI 与 Agent`、`大模型与推理`、`多模态与语音视觉`、`RAG 与数据`、`界面与前端`、`开发框架与后端`、`效率与工具`、`学习与精选`），支持自由增删改与莫兰迪色标定制。
-- **一键智能分类**：内置基于仓库名、简介、Topics 与编程语言的多维度加权分类引擎，一键为未分类 Star 生成推荐标签，支持在弹窗中逐条微调后批量应用。
-- **双视图与双主题**：支持**卡片网格视图**（自适应最多 4 列居中排布）与**列表分栏视图**（左侧列表 + 右侧实时详情），支持按星标/更新/名称排序、语言筛选及浅色/深色主题切换。
+### 1. 收藏画廊、我的星标与可演化智能分类（Collections, Favorites & Auto-Classify）
+- **完整 Star 同步与高性能承载**：支持拉取最多 **2,000 个 GitHub Stars**，回到页面标签时静默增量同步新 Star；仓库元数据自动持久化到浏览器 **IndexedDB**，配合分批渐进渲染，千级仓库依然流畅无卡顿。
+- **我的星标（应用内二次精选）**：独立于 GitHub 原生 Star 的应用内星标体系；可在任意卡片、列表项、流行榜及详情页右上角一键点亮金色星标，并在侧边栏「我的星标」专属入口集中查看重点项目。
+- **自定义分类与规则演化**：内置 8 大默认分类，支持莫兰迪色标与**自定义匹配关键词**；在一键智能分类弹窗中手动微调仓库分类时，支持一键将代表性关键词反哺至目标分类规则，越用越准。
+- **多维组合筛选与双视图**：支持按编程语言、**活跃状态（近期活跃 90 天内 / 超过 1 年未更新 / 已归档 Archived / 有个人备注）**与排序自由组合筛选；支持**卡片**与**列表分栏**双视图以及浅色/深色主题切换。
 
-### 2. 更新雷达（Update Radar）
-- **精准追踪重点仓库**：为任意关注仓库配置追踪规则，支持监控 **新 Release**、**近期 Commits** 与 **自定义关键词**（如模型名、框架版本、功能代号）。
-- **关键词全量检索**：配置关键词后，自动调用 GitHub Search API 检索匹配的 PR、Commit 与 Release，即便面对高频迭代的大型仓库也能精准捕获关键更新。
-- **未读提醒与管理**：侧边栏实时展示未读动态数量，支持单条标记已读、一键全部已读与随时重新扫描。
+### 2. 更新雷达：防限流与降噪（Update Radar）
+- **精准追踪重点仓库**：为任意关注仓库配置追踪规则，监控 **新 Release**、**近期 Commits** 与 **自定义关键词**（如模型名、框架版本、功能代号），通过 GitHub Search API 精准检索匹配的 PR / Commit / Release。
+- **防限流机制**：内置 HTTP `ETag / If-None-Match` 条件缓存（`304` 零额度消耗）、Search API 串行节流队列与限流自动回退，多仓库批量扫描同样稳定省额度。
+- **降噪过滤与扫描策略**：支持按仓库开关「仅看已合并 PR」「忽略 Bot 自动提交」「忽略 docs/chore/ci 杂项」，并可区分「参与全量扫描」与「仅手动按需扫描」。
 
 ### 3. 发现流行：双榜单模式（Trending）
 - **官方趋势（Official Trending）**：内置服务端解析 GitHub 官方 `github.com/trending` 榜单（含 20 分钟缓存），支持 **今日 / 本周 / 本月** 与编程语言筛选，并展示周期内新增 Star 数。
@@ -44,16 +43,17 @@ GitHub 原生页面在日常高频使用中往往有几个痛点：
 - 任意榜单项目均可点击直接阅读 README、一键打星标、加入画廊并归类或开启雷达追踪。
 
 ### 4. 全局快捷搜索与全站检索（`Ctrl / Cmd + K`）
-- **本地瞬时检索**：任意界面按下 `Ctrl/Cmd + K`，优先检索「我的星标」仓库，并同步匹配已收藏仓库、我的仓库与分类。
+- **本地瞬时检索**：任意界面按下 `Ctrl/Cmd + K`，优先检索「我的星标」仓库，并同步匹配已收藏仓库、我的仓库、分类以及**个人备注正文**（高亮展示备注命中片段）。
 - **GitHub 全站搜索**：在 `Ctrl/Cmd + K` 或「添加仓库」弹窗中均可直接按关键词检索全站 GitHub 仓库（同样支持粘贴仓库链接或 `owner/repo`），一键预览详情或收藏入库。
 
-### 5. 应用内沉浸预览（Repo Detail Panel）
+### 5. 应用内沉浸预览与个人备注（Repo Detail & Notes）
 - **实时阅读 README / Releases / Commits**：内置 Markdown 与 GFM 渲染，自动修正相对路径图片与链接，未登录状态下自动回退至 `raw.githubusercontent.com` 节省 API 额度。
-- **高频快捷操作栏**：右上角支持一键**星标**与**刷新统计**；主操作栏支持**在 GitHub 打开**、**小窗打开**（在屏幕右侧弹出可复用的独立伴随窗口）、**复制链接**（纯仓库 HTTPS 链接）、一键**雷达追踪**与紧凑的**归类多选下拉菜单**。
+- **个人备注（纯 Markdown，无状态标签）**：详情页内置「个人备注」标签页，支持 Markdown 编辑与实时预览（`Ctrl/Cmd + Enter` 快捷保存），用于记录收藏原因、踩坑记录或部署参数；有备注的仓库在卡片与列表展示克制标识并接入 `Ctrl/Cmd + K` 搜索。
+- **高频快捷操作栏**：右上角支持一键**星标**与**刷新统计**；主操作栏支持**在 GitHub 打开**、**小窗打开**（右侧复用独立伴随小窗）、**复制链接**、一键**雷达追踪**与紧凑的**归类多选下拉菜单**。
 
-### 6. 隐私优先与私有 Gist 跨设备同步
+### 6. 隐私优先与防覆盖私有 Gist 跨设备同步
 - **零自建数据库**：不收集、不托管用户令牌或仓库数据。GitHub Access Token 仅存储于当前设备的浏览器 `localStorage`。
-- **私有 Gist 自动同步**：你的分类体系、我的星标、手动收藏仓库与雷达追踪规则会自动同步到你自己账号下的私有 GitHub Gist，换设备登录后即刻恢复。
+- **私有 Gist 智能合并与冲突保护**：你的分类体系、自定义匹配规则、我的星标、个人备注、手动收藏与雷达规则自动同步至你自己账号下的私有 Gist；推送前自动通过 ETag 检测其他设备是否有新改动，无实质冲突时自动字段级合并，存在同项冲突时弹出清晰选择框避免覆盖。
 - **本地 JSON 备份**：随时导出/导入完整配置 JSON 文件。
 - **双模式认证**：推荐免 `Client Secret` 的 **GitHub OAuth Device Flow** 一键登录，也支持直接填写 Personal Access Token（PAT）。
 
@@ -67,7 +67,7 @@ GitHub 原生页面在日常高频使用中往往有几个痛点：
 | **样式与图标** | Tailwind CSS v4 + CSS 变量主题系统（浅色 / 深色）+ Lucide React |
 | **文档渲染** | `react-markdown` + `remark-gfm` + `rehype-raw` + `rehype-sanitize` |
 | **轻量服务端** | 零外部依赖的原生 Node.js 22 HTTP 服务（`server.js`），同时托管静态构建产物与轻量代理接口 |
-| **数据持久化** | 浏览器 `localStorage` + GitHub 私有 Gist 跨设备同步 + JSON 导入导出 |
+| **数据持久化** | 浏览器 `IndexedDB`（仓库元数据缓存）+ `localStorage` + GitHub 私有 Gist 跨设备智能合并同步 + JSON 导入导出 |
 
 ### 内置服务端接口（`server.js`）
 
@@ -161,25 +161,27 @@ docker run -d -p 8080:8080 -e GITHUB_CLIENT_ID=你的_Client_ID github-repo-gall
     │   ├── Sidebar.tsx            # 左侧导航、分类列表与更新雷达未读徽标
     │   ├── HeaderBar.tsx          # 视图切换、筛选排序、添加仓库与一键智能分类入口
     │   ├── RepoCard.tsx           # 仓库卡片组件
-    │   ├── RepoDetailPanel.tsx    # 详情面板（README / Releases / Commits / 归类下拉 / 快捷操作）
+    │   ├── RepoDetailPanel.tsx    # 详情面板（README / Releases / Commits / 个人备注 / 归类下拉）
     │   ├── RepoDetailDrawer.tsx   # 右侧抽屉容器
     │   ├── TrendingView.tsx       # 发现流行（官方趋势 + 新创热榜双模式）
     │   ├── RadarView.tsx          # 更新雷达动态中心
-    │   ├── WatchRuleModal.tsx     # 雷达追踪规则与关键词配置弹窗
-    │   ├── AutoClassifyModal.tsx  # 一键智能分类预览与批量应用弹窗
-    │   ├── CommandSearch.tsx      # Ctrl/Cmd + K 全局快捷搜索（含 GitHub 全站检索）
+    │   ├── WatchRuleModal.tsx     # 雷达追踪规则、关键词、降噪过滤与扫描策略弹窗
+    │   ├── AutoClassifyModal.tsx  # 一键智能分类预览、纠偏反哺与批量应用弹窗
+    │   ├── CommandSearch.tsx      # Ctrl/Cmd + K 全局快捷搜索（含备注检索与 GitHub 全站搜索）
     │   ├── AddRepoModal.tsx       # 添加仓库弹窗（支持链接、owner/repo 与全站关键词搜索）
-    │   ├── CategoryModal.tsx      # 分类管理弹窗
+    │   ├── CategoryModal.tsx      # 分类管理与自定义匹配关键词弹窗
+    │   ├── SyncConflictModal.tsx  # 私有 Gist 多设备同步冲突解决弹窗
     │   └── SettingsModal.tsx      # GitHub 登录（Device Flow / PAT）、Gist 同步与备份设置
     ├── services/
-    │   ├── githubApi.ts           # GitHub REST / Search API 封装与缓存
+    │   ├── githubApi.ts           # GitHub REST / Search API 封装、ETag 缓存与节流队列
     │   ├── githubOAuth.ts         # GitHub OAuth Device Flow 与传统回调认证
-    │   ├── gistSync.ts            # 私有 Gist 跨设备同步
-    │   └── radarScan.ts           # 更新雷达扫描引擎（Release / Commit / 关键词 PR 检索）
+    │   ├── gistSync.ts            # 私有 Gist 跨设备同步、变更检测与智能合并
+    │   └── radarScan.ts           # 更新雷达扫描引擎（Release / Commit / PR 检索与降噪过滤）
     ├── store/
     │   └── useGalleryStore.tsx    # 全局状态管理与本地持久化
     ├── utils/
-    │   ├── autoClassify.ts        # 多维度智能分类规则与加权评分引擎
+    │   ├── autoClassify.ts        # 多维度智能分类规则、自定义关键词与纠偏提取引擎
+    │   ├── repoCacheDb.ts         # 零依赖 IndexedDB 仓库元数据异步缓存
     │   └── format.ts              # 格式化与伴随小窗工具函数
     ├── data/
     │   └── starterRepos.ts        # 默认分类与初始示例仓库

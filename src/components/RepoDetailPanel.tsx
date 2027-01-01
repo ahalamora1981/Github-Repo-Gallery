@@ -13,14 +13,18 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  Eye,
   GitCommitHorizontal,
   GitFork,
   Globe,
   PanelRightOpen,
+  Pencil,
   Radar,
   RefreshCw,
+  Save,
   Scale,
   Star,
+  StickyNote,
   Tag,
   Trash2,
   X,
@@ -52,7 +56,7 @@ export interface RepoDetailPanelProps {
   onConfirmModalChange?: (open: boolean) => void;
 }
 
-type DetailTab = 'readme' | 'releases' | 'commits';
+type DetailTab = 'readme' | 'releases' | 'commits' | 'notes';
 
 const SANITIZE_SCHEMA = {
   ...defaultSchema,
@@ -110,6 +114,8 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
     starredSet,
     favoriteRepoSet,
     toggleFavoriteRepo,
+    repoNotes,
+    saveRepoNote,
     notify,
   } = useGallery();
 
@@ -126,12 +132,23 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
   const [catMenuOpen, setCatMenuOpen] = useState(false);
   const catMenuRef = useRef<HTMLDivElement>(null);
   const [liveRepo, setLiveRepo] = useState<GitHubRepo>(repo);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [noteMode, setNoteMode] = useState<'edit' | 'preview'>('edit');
 
   useEffect(() => {
     setLiveRepo(repo);
     setActiveTab('readme');
     setCatMenuOpen(false);
+    const saved = repoNotes[repo.full_name.toLowerCase()];
+    setNoteDraft(saved?.content ?? '');
+    setNoteMode(saved?.content?.trim() ? 'preview' : 'edit');
   }, [repo]);
+
+  const savedNote = repoNotes[liveRepo.full_name.toLowerCase()];
+  useEffect(() => {
+    // Sync external updates (e.g. Gist pull/merge) if draft matches previous or empty
+    setNoteDraft(savedNote?.content ?? '');
+  }, [savedNote?.content, savedNote?.updatedAt]);
 
   useEffect(() => {
     if (!catMenuOpen) return;
@@ -505,12 +522,18 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
         </div>
 
         {/* Content Tabs */}
-        <div className="mt-3.5 -mb-4 flex items-center gap-5">
+        <div className="mt-3.5 -mb-4 flex items-center gap-5 overflow-x-auto">
           {(
             [
-              { id: 'readme', label: 'README', icon: BookOpen },
-              { id: 'releases', label: `Releases (${releases.length})`, icon: Tag },
-              { id: 'commits', label: `近期提交 (${commits.length})`, icon: GitCommitHorizontal },
+              { id: 'readme', label: 'README', icon: BookOpen, hasBadge: false },
+              { id: 'releases', label: `Releases (${releases.length})`, icon: Tag, hasBadge: false },
+              { id: 'commits', label: `近期提交 (${commits.length})`, icon: GitCommitHorizontal, hasBadge: false },
+              {
+                id: 'notes',
+                label: savedNote?.content?.trim() ? '个人备注 · 已写' : '个人备注',
+                icon: StickyNote,
+                hasBadge: Boolean(savedNote?.content?.trim()),
+              },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -520,13 +543,13 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 pb-2.5 text-[13px] font-medium border-b-2 transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 pb-2.5 text-[13px] font-medium border-b-2 transition-colors cursor-pointer shrink-0 ${
                   isActive
                     ? 'border-[var(--accent)] text-[var(--accent)]'
                     : 'border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className={`w-3.5 h-3.5 ${tab.hasBadge && !isActive ? 'text-[var(--accent)]' : ''}`} />
                 <span>{tab.label}</span>
               </button>
             );
@@ -536,7 +559,127 @@ export const RepoDetailPanel: React.FC<RepoDetailPanelProps> = ({
 
       {/* Scrollable Content Body */}
       <div className="flex-1 overflow-y-auto px-6 py-5 bg-[var(--bg-canvas)]/55">
-        {loading ? (
+        {activeTab === 'notes' ? (
+          (() => {
+            const savedContent = savedNote?.content ?? '';
+            const isDirty = noteDraft !== savedContent;
+            const handleSaveNote = () => {
+              saveRepoNote(liveRepo.full_name, noteDraft, liveRepo);
+              if (noteDraft.trim()) {
+                setNoteMode('preview');
+              }
+            };
+            return (
+              <div className="bg-[var(--bg-surface)] rounded-[14px] border border-[var(--border-hairline)] overflow-hidden">
+                <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex rounded-[9px] bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-hairline)]">
+                    <button
+                      type="button"
+                      onClick={() => setNoteMode('edit')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[7px] text-[12px] font-medium transition-colors cursor-pointer ${
+                        noteMode === 'edit'
+                          ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xs'
+                          : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>编辑</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNoteMode('preview')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[7px] text-[12px] font-medium transition-colors cursor-pointer ${
+                        noteMode === 'preview'
+                          ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xs'
+                          : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      <Eye className="w-3 h-3" />
+                      <span>预览</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {savedNote?.updatedAt && !isDirty && (
+                      <span className="text-[11.5px] text-[var(--ink-muted)]">
+                        更新于 {formatRelativeTime(savedNote.updatedAt)}
+                      </span>
+                    )}
+                    {savedContent.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNoteDraft('');
+                          saveRepoNote(liveRepo.full_name, '', liveRepo);
+                          setNoteMode('edit');
+                        }}
+                        className="h-8 px-2.5 rounded-[8px] text-[12px] text-[var(--ink-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-colors cursor-pointer"
+                      >
+                        清空
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!isDirty}
+                      onClick={handleSaveNote}
+                      className="h-8 px-3 rounded-[8px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>保存备注</span>
+                    </button>
+                  </div>
+                </div>
+
+                {noteMode === 'edit' ? (
+                  <div className="p-4 space-y-2">
+                    <textarea
+                      value={noteDraft}
+                      onChange={(e) => setNoteDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && isDirty) {
+                          e.preventDefault();
+                          handleSaveNote();
+                        }
+                      }}
+                      rows={12}
+                      placeholder={
+                        '用 Markdown 记录你的私人笔记（如收藏原因、踩坑记录、部署参数、替代方案等）…\n\n支持 Ctrl/Cmd + Enter 快捷保存，自动随私有 Gist 跨设备同步，且可通过 Ctrl + K 全文检索。'
+                      }
+                      className="w-full p-3.5 rounded-[11px] bg-[var(--bg-canvas)] border border-[var(--border-hairline)] focus:border-[var(--accent)] text-[13.5px] leading-relaxed font-mono-code text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none resize-y min-h-[240px]"
+                    />
+                    <div className="flex items-center justify-between text-[11.5px] text-[var(--ink-muted)]">
+                      <span>支持标准 Markdown（标题、列表、代码块、链接、表格）</span>
+                      <span>Ctrl/Cmd + Enter 快捷保存</span>
+                    </div>
+                  </div>
+                ) : noteDraft.trim() ? (
+                  <article className="readme-prose p-6">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      rehypePlugins={[[rehypeSanitize, SANITIZE_SCHEMA]]}
+                    >
+                      {noteDraft}
+                    </ReactMarkdown>
+                  </article>
+                ) : (
+                  <div className="py-12 px-6 text-center space-y-3">
+                    <div className="text-[13px] text-[var(--ink-muted)]">
+                      还没有为 {liveRepo.full_name} 写过个人备注。
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setNoteMode('edit')}
+                      className="h-8 px-3.5 rounded-[9px] bg-[var(--accent-soft)] hover:bg-[var(--accent-soft-hover)] text-[var(--accent)] text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>开始记录</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()
+        ) : loading ? (
           <div className="space-y-3 py-6">
             <div className="h-5 w-1/3 rounded-md bg-[var(--bg-subtle)] animate-pulse" />
             <div className="h-4 w-full rounded-md bg-[var(--bg-subtle)] animate-pulse" />

@@ -92,6 +92,17 @@ export interface GitHubPullRequest {
 
 export type WatchSource = 'releases' | 'prs' | 'commits';
 
+export interface WatchRuleFilters {
+  /** Only include merged PRs */
+  mergedPrOnly?: boolean;
+  /** Ignore common bot commits and PRs */
+  ignoreBots?: boolean;
+  /** Ignore docs/chore/ci/style housekeeping commits and PRs */
+  ignoreDocsChore?: boolean;
+}
+
+export type WatchScanMode = 'auto' | 'manual';
+
 export interface WatchRule {
   id: string;
   /** lowercase "owner/repo" */
@@ -102,6 +113,10 @@ export interface WatchRule {
   createdAt: string;
   /** ISO timestamp of the latest item marked as read by the user */
   lastSeenAt?: string;
+  /** Optional noise-reduction filters */
+  filters?: WatchRuleFilters;
+  /** 'auto' = included in Scan All (default); 'manual' = scan only when triggered individually */
+  scanMode?: WatchScanMode;
 }
 
 export interface WatchHit {
@@ -142,6 +157,13 @@ export interface Category {
   name: string;
   color: CategoryColor;
   createdAt: string;
+  /** Optional user-defined keywords/topics for smart auto-classification */
+  matchKeywords?: string[];
+}
+
+export interface RepoNote {
+  content: string;
+  updatedAt: string;
 }
 
 export interface GallerySyncPayload {
@@ -158,6 +180,18 @@ export interface GallerySyncPayload {
   watchRules?: WatchRule[];
   /** lowercase "owner/repo" starred/pinned inside the app */
   favoriteRepos?: string[];
+  /** key: lowercase "owner/repo", value: private Markdown note */
+  repoNotes?: Record<string, RepoNote>;
+}
+
+export interface SyncConflictState {
+  remoteGistId: string;
+  remoteUpdatedAt: string;
+  remoteEtag?: string | null;
+  remotePayload: GallerySyncPayload;
+  localPayload: GallerySyncPayload;
+  mergedPayload: GallerySyncPayload;
+  conflictSummary: string[];
 }
 
 export interface RateLimitInfo {
@@ -170,5 +204,6 @@ export type TrendingPeriod = 'daily' | 'weekly' | 'monthly';
 export type TrendingSource = 'official' | 'new-repos';
 export type ActiveView = 'collections' | 'favorites' | 'my-repos' | 'trending' | 'radar';
 export type SortOption = 'pushed' | 'stars' | 'name';
+export type RepoStatusFilter = 'all' | 'active-90d' | 'stale-1y' | 'archived' | 'has-notes';
 export type ViewMode = 'grid' | 'list';
 export type ThemeMode = 'light' | 'dark';

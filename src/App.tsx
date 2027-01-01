@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, FolderGit2, KeyRound, Plus, Sparkles, Star } from 'lucide-react';
 import { AddRepoModal } from './components/AddRepoModal';
 import { AutoClassifyModal } from './components/AutoClassifyModal';
@@ -11,11 +11,19 @@ import { RepoDetailDrawer } from './components/RepoDetailDrawer';
 import { RepoDetailPanel } from './components/RepoDetailPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
+import { SyncConflictModal } from './components/SyncConflictModal';
 import { ToastBar } from './components/ToastBar';
 import { TrendingView } from './components/TrendingView';
 import { WatchRuleModal } from './components/WatchRuleModal';
 import { GalleryProvider, useGallery } from './store/useGalleryStore';
-import type { ActiveView, Category, GitHubRepo, SortOption, ViewMode } from './types/github';
+import type {
+  ActiveView,
+  Category,
+  GitHubRepo,
+  RepoStatusFilter,
+  SortOption,
+  ViewMode,
+} from './types/github';
 
 function useIsWideScreen(): boolean {
   const [isWide, setIsWide] = useState<boolean>(() =>
@@ -42,6 +50,7 @@ const GalleryAppShell: React.FC = () => {
     favoriteRepos,
     favoriteRepoSet,
     toggleFavoriteRepo,
+    repoNotes,
     myRepos,
     watchRules,
     isLoadingData,
@@ -54,6 +63,7 @@ const GalleryAppShell: React.FC = () => {
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [sortBy, setSortBy] = useState<SortOption>('pushed');
   const [selectedLanguage, setSelectedLanguage] = useState<string>('All');
+  const [statusFilter, setStatusFilter] = useState<RepoStatusFilter>('all');
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'public' | 'private'>('all');
 
   const [drawerRepo, setDrawerRepo] = useState<GitHubRepo | null>(null);
@@ -84,6 +94,7 @@ const GalleryAppShell: React.FC = () => {
     setActiveView(view);
     setSelectedCategoryId(categoryId);
     setSelectedLanguage('All');
+    setStatusFilter('all');
   };
 
   // Determine active repo list for collections / favorites / my-repos
@@ -122,6 +133,26 @@ const GalleryAppShell: React.FC = () => {
       .map(([lang]) => lang);
   }, [baseRepos]);
 
+  const statusCounts = useMemo(() => {
+    const now = Date.now();
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    let archived = 0;
+    let stale1y = 0;
+    let active90d = 0;
+    let hasNotes = 0;
+    baseRepos.forEach((r) => {
+      if (r.archived) archived += 1;
+      if (repoNotes[r.full_name.toLowerCase()]?.content?.trim()) hasNotes += 1;
+      const pushedMs = Date.parse(r.pushed_at || r.updated_at || '');
+      if (!Number.isNaN(pushedMs)) {
+        const ageDays = (now - pushedMs) / DAY_MS;
+        if (ageDays > 365) stale1y += 1;
+        if (ageDays <= 90 && !r.archived) active90d += 1;
+      }
+    });
+    return { archived, stale1y, active90d, hasNotes };
+  }, [baseRepos, repoNotes]);
+
   const displayedRepos = useMemo(() => {
     let list = [...baseRepos];
 
@@ -133,6 +164,23 @@ const GalleryAppShell: React.FC = () => {
       list = list.filter((r) => r.language === selectedLanguage);
     }
 
+    if (statusFilter !== 'all') {
+      const now = Date.now();
+      const DAY_MS = 24 * 60 * 60 * 1000;
+      list = list.filter((r) => {
+        if (statusFilter === 'archived') return Boolean(r.archived);
+        if (statusFilter === 'has-notes') {
+          return Boolean(repoNotes[r.full_name.toLowerCase()]?.content?.trim());
+        }
+        const pushedMs = Date.parse(r.pushed_at || r.updated_at || '');
+        if (Number.isNaN(pushedMs)) return false;
+        const ageDays = (now - pushedMs) / DAY_MS;
+        if (statusFilter === 'stale-1y') return ageDays > 365;
+        if (statusFilter === 'active-90d') return ageDays <= 90 && !r.archived;
+        return true;
+      });
+    }
+
     list.sort((a, b) => {
       if (sortBy === 'stars') return b.stargazers_count - a.stargazers_count;
       if (sortBy === 'name') return a.name.localeCompare(b.name);
@@ -140,7 +188,7 @@ const GalleryAppShell: React.FC = () => {
     });
 
     return list;
-  }, [baseRepos, activeView, visibilityFilter, selectedLanguage, sortBy]);
+  }, [baseRepos, activeView, visibilityFilter, selectedLanguage, statusFilter, sortBy, repoNotes]);
 
   // Master-Detail split mode activates in List view on wide screens (>= 1280px)
   const isSplitListActive =
@@ -150,6 +198,36 @@ const GalleryAppShell: React.FC = () => {
     isWideScreen &&
     displayedRepos.length > 0 &&
     !(activeView === 'my-repos' && !token);
+
+  const PAGE_BATCH_SIZE = 60;
+  const [visibleCount, setVisibleCount] = useState<number>(PAGE_BATCH_SIZE);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setVisibleCount(PAGE_BATCH_SIZE);
+  }, [activeView, selectedCategoryId, selectedLanguage, statusFilter, sortBy, visibilityFilter, viewMode]);
+
+  const renderedRepos = useMemo(
+    () => displayedRepos.slice(0, visibleCount),
+    [displayedRepos, visibleCount]
+  );
+  const hasMoreRepos = visibleCount < displayedRepos.length;
+
+  useEffect(() => {
+    if (!hasMoreRepos) return;
+    const node = loadMoreRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((prev) => Math.min(displayedRepos.length, prev + PAGE_BATCH_SIZE));
+        }
+      },
+      { rootMargin: '360px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMoreRepos, displayedRepos.length, isSplitListActive]);
 
   const activeSplitRepo = useMemo(() => {
     if (!isSplitListActive) return null;
@@ -288,6 +366,9 @@ const GalleryAppShell: React.FC = () => {
           languages={availableLanguages}
           selectedLanguage={selectedLanguage}
           onChangeLanguage={setSelectedLanguage}
+          statusFilter={statusFilter}
+          onChangeStatusFilter={setStatusFilter}
+          statusCounts={statusCounts}
           visibilityFilter={visibilityFilter}
           onChangeVisibilityFilter={setVisibilityFilter}
           onOpenSearch={() => setSearchOpen(true)}
@@ -300,7 +381,7 @@ const GalleryAppShell: React.FC = () => {
           <div className="flex-1 min-h-0 overflow-hidden px-4 sm:px-8 lg:px-10 xl:px-12 py-4">
             <div className="w-full max-w-[1848px] mx-auto h-full flex rounded-[16px] border border-[var(--border-hairline)] overflow-hidden bg-[var(--bg-surface)]">
               <div className="w-[410px] 2xl:w-[460px] shrink-0 h-full overflow-y-auto px-3.5 py-3.5 space-y-2 border-r border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
-                {displayedRepos.map((repo) => {
+                {renderedRepos.map((repo) => {
                   const isSelected =
                     repo.full_name.toLowerCase() === activeSplitRepo.full_name.toLowerCase();
                   return (
@@ -312,6 +393,7 @@ const GalleryAppShell: React.FC = () => {
                       isActive={isSelected}
                       isFavorite={favoriteRepoSet.has(repo.full_name.toLowerCase())}
                       onToggleFavorite={toggleFavoriteRepo}
+                      notePreview={repoNotes[repo.full_name.toLowerCase()]?.content}
                       categories={categories}
                       assignedCategoryIds={repoCategories[repo.full_name.toLowerCase()] ?? []}
                       onSelect={handleSelectRepoCard}
@@ -319,6 +401,19 @@ const GalleryAppShell: React.FC = () => {
                     />
                   );
                 })}
+                {hasMoreRepos && (
+                  <div ref={loadMoreRef} className="pt-2 pb-1 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVisibleCount((prev) => Math.min(displayedRepos.length, prev + PAGE_BATCH_SIZE))
+                      }
+                      className="h-8 px-3.5 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-secondary)] border border-[var(--border-hairline)] text-[12px] font-medium cursor-pointer"
+                    >
+                      加载更多（剩余 {displayedRepos.length - visibleCount} 个）
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="flex-1 min-w-0 h-full overflow-hidden">
@@ -374,7 +469,31 @@ const GalleryAppShell: React.FC = () => {
                 ))}
               </div>
             ) : displayedRepos.length === 0 ? (
-              activeView === 'favorites' && favoriteRepos.length === 0 ? (
+              selectedLanguage !== 'All' || statusFilter !== 'all' ? (
+                <div className="max-w-md mx-auto mt-14 p-7 rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-center">
+                  <div className="w-12 h-12 rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent)] mx-auto flex items-center justify-center">
+                    <Bookmark className="w-5 h-5" />
+                  </div>
+                  <h2 className="mt-4 text-[16px] font-semibold text-[var(--ink-primary)]">
+                    当前筛选条件下暂无匹配仓库
+                  </h2>
+                  <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
+                    试试重置语言或活跃状态筛选条件，查看全部 {baseRepos.length} 个仓库。
+                  </p>
+                  <div className="mt-5 flex items-center justify-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedLanguage('All');
+                        setStatusFilter('all');
+                      }}
+                      className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-[13px] font-medium cursor-pointer"
+                    >
+                      重置筛选条件
+                    </button>
+                  </div>
+                </div>
+              ) : activeView === 'favorites' && favoriteRepos.length === 0 ? (
                 <div className="max-w-md mx-auto mt-14 p-7 rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-center">
                   <div className="w-12 h-12 rounded-[14px] bg-amber-500/12 text-amber-500 mx-auto flex items-center justify-center">
                     <Star className="w-5 h-5 fill-amber-400" />
@@ -465,13 +584,14 @@ const GalleryAppShell: React.FC = () => {
                       : 'w-full max-w-[1848px] mx-auto space-y-2.5'
                   }
                 >
-                  {displayedRepos.map((repo) => (
+                  {renderedRepos.map((repo) => (
                     <RepoCard
                       key={repo.full_name}
                       repo={repo}
                       viewMode={viewMode}
                       isFavorite={favoriteRepoSet.has(repo.full_name.toLowerCase())}
                       onToggleFavorite={toggleFavoriteRepo}
+                      notePreview={repoNotes[repo.full_name.toLowerCase()]?.content}
                       categories={categories}
                       assignedCategoryIds={repoCategories[repo.full_name.toLowerCase()] ?? []}
                       onSelect={handleSelectRepoCard}
@@ -479,6 +599,19 @@ const GalleryAppShell: React.FC = () => {
                     />
                   ))}
                 </div>
+                {hasMoreRepos && (
+                  <div ref={loadMoreRef} className="w-full max-w-[1848px] mx-auto mt-6 pb-2 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVisibleCount((prev) => Math.min(displayedRepos.length, prev + PAGE_BATCH_SIZE))
+                      }
+                      className="h-9 px-4 rounded-[10px] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-secondary)] border border-[var(--border-hairline)] text-[13px] font-medium transition-colors cursor-pointer"
+                    >
+                      加载更多仓库（已显示 {renderedRepos.length} / {displayedRepos.length}）
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -531,6 +664,9 @@ const GalleryAppShell: React.FC = () => {
 
       {/* Settings Modal */}
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+
+      {/* Gist Sync Conflict Modal */}
+      <SyncConflictModal />
 
       {/* Toasts */}
       <ToastBar />
