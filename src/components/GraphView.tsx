@@ -1081,14 +1081,14 @@ export const GraphView: React.FC<GraphViewProps> = ({ onSelectRepo, onOpenSettin
       </div>
 
       {/* 2. Top-Right Unified Floating Command Bar: Search | Filter | AI Mining */}
-      <div className="absolute right-4 top-4 z-30 flex flex-col items-end gap-2">
+      <div className="absolute right-4 top-4 z-30 w-[332px] max-w-[calc(100%-2rem)] flex flex-col items-end gap-2">
         <div
           ref={filterPopoverRef}
-          className="relative z-30 flex items-center h-10 rounded-[12px] bg-[var(--bg-surface)]/92 backdrop-blur-md border border-[var(--border-hairline)] p-1"
+          className="relative z-30 w-full flex items-center h-10 rounded-[12px] bg-[var(--bg-surface)]/92 backdrop-blur-md border border-[var(--border-hairline)] p-1"
           style={{ boxShadow: 'var(--shadow-card-hover)' }}
         >
           {/* In-graph search to focus */}
-          <div className="w-[124px] sm:w-[136px] flex items-center gap-1.5 h-8 px-2 rounded-[8px] focus-within:bg-[var(--bg-canvas)] transition-colors">
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 h-8 px-2 rounded-[8px] focus-within:bg-[var(--bg-canvas)] transition-colors">
             <Search className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
             <input
               type="text"
